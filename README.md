@@ -87,6 +87,21 @@ Main definitions:
 TypeScript expressions, and prints the result; a React element is rendered to
 HTML. Code runs under deno with no permissions except reading `NODE_ENV`.
 
+## Example: the viewer
+
+`viewer/` is a bleh store holding an app built from both languages: a viewer
+for its own `bleh.defs`. The Haskell server (warp, sqlite-simple) serves the
+page, the file, and each definition's implementation read from `bleh.db`. The
+React front end highlights the file; clicking an output hash shows that
+definition's code.
+
+![The bleh viewer showing viewer/bleh.defs](viewer/screenshot.png)
+
+    cd viewer
+    bleh ts-compile                          # build the front end
+    bleh hs-compile                          # build the server
+    ./output/bin/ccf65beb-6bed-4ca4-98ef-9eb7887d3008 8089   # open http://localhost:8089/
+
 ## CLI
 
     bleh refresh                         # assign uuids, rehash, sync db
