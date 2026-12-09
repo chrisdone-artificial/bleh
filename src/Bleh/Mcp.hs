@@ -7,7 +7,9 @@ module Bleh.Mcp
   , callTool
   ) where
 
+import Bleh.Block (blockTitle)
 import Bleh.Ghc
+import Bleh.Parse (renderBlock)
 import Bleh.Store
 import Control.Exception (SomeException, displayException, fromException, try)
 import Control.Monad (unless)
@@ -116,6 +118,7 @@ instructions =
     , "Referenced definitions are added as dependencies automatically. When a definition's metadata or a dependency's"
     , "implementation changes, its input hash changes and it must be re-implemented (or re-approved by calling"
     , "implement-definition without code). For the system-main definition, `it` is the IO () action run as main."
+    , "Use show-definition to read a definition and its generated module as plain text."
     , "Workflow: search / lookup-uuid -> implement-definition -> hs-type-check -> hs-property-check -> hs-compile / hs-run."
     ]
 
@@ -140,6 +143,14 @@ tools =
       schema [("pattern", str "glob, e.g. \"sort*\"")] []
   , tool "lookup-uuid" "Get all metadata (and implementation, if any) of a definition by uuid or unique uuid prefix." $
       schema [("uuid", str "uuid or unique prefix")] ["uuid"]
+  , tool
+      "show-definition"
+      "Show a definition as plain text: its block from the definitions file, then the full generated Haskell module (or the stale implementation, if its inputs changed since it was last implemented)."
+      $ schema
+        [ ("uuid", str "uuid or unique prefix (give this or hash)")
+        , ("hash", str "output or input hash, or a unique prefix (give this or uuid)")
+        ]
+        []
   , tool "lookup-hash" "Get all metadata of a definition by output hash (or input hash), or a unique prefix of one." $
       schema [("hash", str "sha256 hash or unique prefix")] ["hash"]
   , tool "hs-type-check" "Type check one definition (with its dependencies) or the whole set." selectionSchema
@@ -226,6 +237,14 @@ dispatch cfg name args = case name of
     u <- required "uuid"
     defs <- refresh cfg
     either throwBleh full (findDef defs u)
+  "show-definition" -> do
+    defs <- refresh cfg
+    d <- case (textArg "uuid", textArg "hash") of
+      (Just u, _) -> either throwBleh pure (findDef defs u)
+      (Nothing, Just h) -> either throwBleh pure (findByHash defs h)
+      _ -> throwBleh "give uuid or hash"
+    stale <- latestImplementation cfg (defUuid d)
+    pure (True, showDefinition d (snd <$> stale))
   "lookup-hash" -> do
     h <- required "hash"
     defs <- refresh cfg
@@ -257,6 +276,24 @@ dispatch cfg name args = case name of
     textArg k = textArgOf args k
     textsArg k = textsArgOf args k
     required k = maybe (throwBleh ("missing argument: " <> k)) pure (textArg k)
+
+-- | Plain-text view of a definition: its block, then its generated module.
+showDefinition :: Def -> Maybe Text -> Text
+showDefinition d stale =
+  T.unlines
+    [ "# " <> blockTitle (defBlock d) <> " (" <> defUuid d <> ")"
+    , ""
+    , "## block"
+    , ""
+    , T.stripEnd (renderBlock (defBlock d))
+    , ""
+    , body
+    ]
+  where
+    body = case (defSource d, stale) of
+      (Just src, _) -> "## module\n\n" <> T.stripEnd src
+      (Nothing, Just old) -> "## not implemented; last implementation (stale)\n\n" <> T.stripEnd old
+      (Nothing, Nothing) -> "## not implemented"
 
 textArgOf :: Object -> Text -> Maybe Text
 textArgOf args k = case KM.lookup (K.fromText k) args of

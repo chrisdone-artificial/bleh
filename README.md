@@ -63,5 +63,5 @@ Global options: `--file bleh.defs --db bleh.db --output output --ghc PATH`.
     claude mcp add bleh -- /path/to/bleh --file /abs/path/bleh.defs --db /abs/path/bleh.db --output /abs/path/output mcp
 
 Tools: `add-definition`, `update-definition`, `implement-definition`,
-`search`, `lookup-uuid`, `lookup-hash`, `hs-type-check`, `hs-property-check`,
+`search`, `lookup-uuid`, `lookup-hash`, `show-definition`, `hs-type-check`, `hs-property-check`,
 `hs-compile`, `hs-run`.
