@@ -16,12 +16,19 @@
         # property checking generated code. QuickCheck must be available.
         runtimeGhc = hpkgs.ghcWithPackages (p: [ p.QuickCheck p.containers p.text ]);
 
+        # The deno that bleh uses for TypeScript definitions: type checking,
+        # running, fast-check properties and bundling React apps. npm
+        # packages (react, fast-check) are fetched into deno's cache on
+        # first use and pinned in output/deno.lock.
+        runtimeDeno = pkgs.deno;
+
         bleh-unwrapped = hpkgs.callCabal2nix "bleh" ./. { };
 
         bleh = pkgs.runCommand "bleh" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
           mkdir -p $out/bin
           makeWrapper ${bleh-unwrapped}/bin/bleh $out/bin/bleh \
-            --set-default BLEH_GHC ${runtimeGhc}/bin/ghc
+            --set-default BLEH_GHC ${runtimeGhc}/bin/ghc \
+            --set-default BLEH_DENO ${runtimeDeno}/bin/deno
         '';
       in {
         packages.default = bleh;
@@ -37,9 +44,11 @@
             hpkgs.cabal-install
             hpkgs.haskell-language-server
             pkgs.sqlite
+            runtimeDeno
           ];
           shellHook = ''
             export BLEH_GHC=${runtimeGhc}/bin/ghc
+            export BLEH_DENO=${runtimeDeno}/bin/deno
           '';
         };
       });

@@ -8,6 +8,7 @@ module Bleh.Mcp
   ) where
 
 import Bleh.Block (blockTitle)
+import Bleh.Deno
 import Bleh.Ghc
 import Bleh.Parse (renderBlock)
 import Bleh.Store
@@ -110,16 +111,29 @@ truncateText t
 instructions :: Text
 instructions =
   T.unlines
-    [ "bleh stores Haskell definitions as metadata only (title, description, type, QuickCheck properties)."
+    [ "bleh stores Haskell and TypeScript definitions as metadata only (title, description, type, property checks)."
     , "You implement definitions on demand with implement-definition; code is stored in SQLite keyed by the definition's input hash."
-    , "Each definition becomes a module M_<uuid with underscores> exporting `it`. Implementation code is the module body:"
-    , "it must define `it` (the type signature is generated from hs-type unless you write `it :: ...` yourself),"
-    , "may include `import` lines and LANGUAGE pragmas, and refers to other definitions as M_<uuid>.it."
-    , "Referenced definitions are added as dependencies automatically. When a definition's metadata or a dependency's"
-    , "implementation changes, its input hash changes and it must be re-implemented (or re-approved by calling"
-    , "implement-definition without code). For the system-main definition, `it` is the IO () action run as main."
+    , "Each definition becomes a module M_<uuid with underscores> exporting `it`; the implementation code is the module body"
+    , "and must define `it`. Code refers to other definitions as M_<uuid>.it; referenced definitions are added as dependencies"
+    , "automatically, and must be in the same language. When a definition's metadata or a dependency's implementation"
+    , "changes, its input hash changes and it must be re-implemented (or re-approved by calling implement-definition without code)."
     , "Use show-definition to read a definition and its generated module as plain text."
-    , "Workflow: search / lookup-uuid -> implement-definition -> hs-type-check -> hs-property-check -> hs-compile / hs-run."
+    , ""
+    , "Haskell (the default language): the signature of `it` is generated from the type unless you write `it :: ...`;"
+    , "code may include `import` lines and LANGUAGE pragmas. Properties are QuickCheck: functions taking `it` first."
+    , "For the system-main definition, `it` is the IO () action run as main."
+    , "Workflow: implement-definition -> hs-type-check -> hs-property-check -> hs-compile / hs-run."
+    , ""
+    , "TypeScript (language \"typescript\"), checked and run with deno: code is a .ts module body defining `it`"
+    , "(e.g. `const it = ...` or `function it(...)`; bleh exports it). If a type is given, `it` is checked against it."
+    , "Never use JSX: write React with React.createElement (e.g. `const h = React.createElement;`)."
+    , "Imports by bare name: \"react\", \"react-dom/client\", \"react-dom/server\", \"fast-check\"; other npm:/jsr: specifiers also work."
+    , "Properties are TypeScript functions taking `it`, returning a fast-check property (fc.property/fc.asyncProperty),"
+    , "a boolean, or nothing (passes unless it throws); `fc`, `React` and `renderToStaticMarkup` are in scope,"
+    , "e.g. \"(f) => fc.property(fc.array(fc.integer()), (xs) => f(f(xs)).length === f(xs).length)\"."
+    , "A main definition with target \"web\" (the default) has `it` as a React component with no props; ts-compile"
+    , "bundles it into output/web/<uuid>/index.html. With target \"cli\", `it` is (args: string[]) => void | Promise<void>."
+    , "Workflow: implement-definition -> ts-type-check -> ts-property-check -> ts-compile / ts-run."
     ]
 
 --------------------------------------------------------------------------------
@@ -156,6 +170,20 @@ tools =
   , tool "hs-type-check" "Type check one definition (with its dependencies) or the whole set." selectionSchema
   , tool "hs-property-check" "Run the QuickCheck hs-property-check properties of one definition or the whole set. Each property is a function applied to the definition's `it`; type variables default to Integer." selectionSchema
   , tool "hs-compile" "Compile one definition (with its dependencies) or the whole set. If the selection contains the system-main definition an executable is produced under output/bin/<uuid>." selectionSchema
+  , tool "ts-type-check" "Type check one TypeScript definition (with its dependencies) or all of them, with deno check." selectionSchema
+  , tool "ts-property-check" "Run the ts-property-check properties of one TypeScript definition or all of them. Each property is a function applied to the definition's `it`, returning a fast-check property, a boolean or nothing." selectionSchema
+  , tool "ts-compile" "Type check one TypeScript definition (with its dependencies) or all of them, and build main definitions: a web main becomes output/web/<uuid>/index.html, a self-contained page." selectionSchema
+  , tool
+      "ts-run"
+      "Run a TypeScript definition by uuid or output hash. A cli main is run with inputs as command line arguments; a web main is built and the path of its page returned. Otherwise `it` is applied to the inputs (TypeScript expressions; fc, React and renderToStaticMarkup are in scope) and the result printed; a React element is rendered to HTML."
+      $ schema
+        [ ("uuid", str "uuid or unique prefix (give this or hash)")
+        , ("hash", str "output hash or unique prefix (give this or uuid)")
+        , ("inputs", arr "arguments: TypeScript expressions, or argv strings for a cli main definition")
+        , ("stdin", str "standard input for the process")
+        , ("timeout_seconds", object ["type" .= ("integer" :: Text), "description" .= ("default 60" :: Text)])
+        ]
+        []
   , tool
       "hs-run"
       "Run a definition by uuid or output hash. For the system-main definition, inputs are command line arguments. Otherwise `it` is applied to the inputs (Haskell expressions) and the result is printed with show."
@@ -178,9 +206,11 @@ tools =
         ( [("uuid", str "uuid or unique prefix of the definition") | not (null req)]
             ++ [ ("title", str "meta-title")
                , ("description", str "meta-desc")
-               , ("type", str "hs-type: the Haskell type of `it`, e.g. \"Ord a => [a] -> [a]\"")
-               , ("property_checks", arr "hs-property-check entries: functions taking `it` first, e.g. \"\\\\f xs -> length (f xs) == length xs\"")
-               , ("main", object ["type" .= ("boolean" :: Text), "description" .= ("system-main: this definition is the program's main (it :: IO ())" :: Text)])
+               , ("language", object ["type" .= ("string" :: Text), "enum" .= (["haskell", "typescript"] :: [Text]), "description" .= ("system-lang (default haskell)" :: Text)])
+               , ("type", str "the type of `it` (hs-type or ts-type, by language), e.g. \"Ord a => [a] -> [a]\" or \"<T>(xs: T[]) => T[]\"")
+               , ("property_checks", arr "property checks (hs-property-check or ts-property-check, by language): functions taking `it` first, e.g. \"\\\\f xs -> length (f xs) == length xs\" or \"(f) => fc.property(fc.array(fc.integer()), (xs) => f(xs).length <= xs.length)\"")
+               , ("main", object ["type" .= ("boolean" :: Text), "description" .= ("system-main: this definition is the program's main (Haskell: it :: IO (); TypeScript: see target)" :: Text)])
+               , ("target", object ["type" .= ("string" :: Text), "enum" .= (["web", "cli"] :: [Text]), "description" .= ("ts-target of a TypeScript main: web (default; it is a React component) or cli (it takes the argument list)" :: Text)])
                , ("dependencies", arr "uuids of definitions this one depends on (system-dep)")
                , ("extra", object ["type" .= ("object" :: Text), "description" .= ("other metadata keys; values are strings or arrays of strings; an empty array deletes the key" :: Text)])
                ]
@@ -252,22 +282,27 @@ dispatch cfg name args = case name of
   "hs-type-check" -> ghcOp typeCheck
   "hs-property-check" -> ghcOp propertyCheck
   "hs-compile" -> ghcOp compileDefs
-  "hs-run" -> do
-    defs <- refresh cfg
-    ref <- case (textArg "uuid", textArg "hash") of
-      (Just u, _) -> pure u
-      (Nothing, Just h) -> either throwBleh (pure . defUuid) (findByHash defs h)
-      _ -> throwBleh "give uuid or hash"
-    let secs = case KM.lookup "timeout_seconds" args of
-          Just (Number n) -> fromMaybe 30 (toBoundedInteger n)
-          _ -> 30
-    o <- runDef cfg defs ref (fromMaybe [] (textsArg "inputs")) (fromMaybe "" (textArg "stdin")) secs
-    pure (outcomeOk o, outcomeReport o)
+  "hs-run" -> runWith 30 runDef
+  "ts-type-check" -> ghcOp tsTypeCheck
+  "ts-property-check" -> ghcOp tsPropertyCheck
+  "ts-compile" -> ghcOp tsCompile
+  "ts-run" -> runWith 60 tsRun
   _ -> throwBleh ("unknown tool: " <> name)
   where
     full d = do
       stale <- latestImplementation cfg (defUuid d)
       pure (True, pretty (defToJson stale d))
+    runWith defSecs op = do
+      defs <- refresh cfg
+      ref <- case (textArg "uuid", textArg "hash") of
+        (Just u, _) -> pure u
+        (Nothing, Just h) -> either throwBleh (pure . defUuid) (findByHash defs h)
+        _ -> throwBleh "give uuid or hash"
+      let secs = case KM.lookup "timeout_seconds" args of
+            Just (Number n) -> fromMaybe defSecs (toBoundedInteger n)
+            _ -> defSecs
+      o <- op cfg defs ref (fromMaybe [] (textsArg "inputs")) (fromMaybe "" (textArg "stdin")) secs
+      pure (outcomeOk o, outcomeReport o)
     ghcOp op = do
       defs <- refresh cfg
       let sel = maybe Everything Only (textArg "uuid")
@@ -317,11 +352,13 @@ specFromArgs args = do
     DefSpec
       { specTitle = textArgOf args "title"
       , specDesc = textArgOf args "description"
+      , specLang = textArgOf args "language"
       , specType = textArgOf args "type"
       , specProps = textsArgOf args "property_checks"
       , specMain = case KM.lookup "main" args of
           Just (Bool b) -> Just b
           _ -> Nothing
+      , specTarget = textArgOf args "target"
       , specDeps = textsArgOf args "dependencies"
       , specExtra = extra
       }

@@ -65,6 +65,42 @@ main = do
 
   let (ps, is, body) = splitCode "{-# LANGUAGE LambdaCase #-}\nimport Data.List\n  (sort)\nit = sort"
   check "splitCode" (length ps == 1 && length is == 2 && body == ["it = sort"])
+  -- TypeScript
+  let tsA =
+        Block
+          [ ("system-uuid", "11111111-1111-4111-8111-111111111111")
+          , ("system-lang", "typescript")
+          , ("meta-title", "dedupe")
+          , ("ts-type", "<T>(xs: T[]) => T[]")
+          ]
+      tsB =
+        Block
+          [ ("system-uuid", "22222222-2222-4222-8222-222222222222")
+          , ("system-lang", "typescript")
+          , ("meta-title", "app")
+          , ("system-main", "true")
+          ]
+      codeA = "function it<T>(xs: T[]): T[] { return [...new Set(xs)]; }"
+  dsTs0 <- either (fail . T.unpack) pure (computeDefs Map.empty [tsA, tsB])
+  check "ts lang" (map defLang dsTs0 == [TypeScript, TypeScript])
+  let implsTs = Map.fromList [(("11111111-1111-4111-8111-111111111111", defInputHash (head dsTs0)), codeA)]
+  dsTs1 <- either (fail . T.unpack) pure (computeDefs implsTs [tsA, tsB])
+  let srcA = maybe "" id (defSource (head dsTs1))
+  check "ts exports it" ("export { it };" `elem` T.lines srcA)
+  check "ts type check line" (any ("const __bleh_it_type: <T>(xs: T[]) => T[] = it;" ==) (T.lines srcA))
+  let srcB =
+        renderModule
+          TypeScript
+          "M_x"
+          [("11111111-1111-4111-8111-111111111111", "abc")]
+          tsB
+          "export const it = () => M_11111111_1111_4111_8111_111111111111.it([1]);"
+  check "ts dep import" ("import * as M_11111111_1111_4111_8111_111111111111 from \"../11111111-1111-4111-8111-111111111111/abc.ts\";" `elem` T.lines srcB)
+  check "ts own export kept" (not ("export { it };" `elem` T.lines srcB))
+  check "ts items not it" ("export { it };" `elem` T.lines (renderModule TypeScript "M_x" [] tsB "const it = 1;\nexport const items = it;"))
+  let mixed = [setField kLang "haskell" tsA, addField kDep "11111111-1111-4111-8111-111111111111" tsB]
+  check "cross-language dependency rejected" (either (T.isInfixOf "same language") (const False) (computeDefs Map.empty mixed))
+  check "unknown language rejected" (either (T.isInfixOf "unknown system-lang") (const False) (computeDefs Map.empty [setField kLang "cobol" tsA]))
   putStrLn "all tests passed"
   where
     check name ok = unless ok (putStrLn ("FAIL: " <> name) >> exitFailure)

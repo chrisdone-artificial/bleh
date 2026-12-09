@@ -53,6 +53,8 @@ data Config = Config
   -- ^ Directory for generated code and build products.
   , cfgGhc :: FilePath
   -- ^ The ghc executable to use.
+  , cfgDeno :: FilePath
+  -- ^ The deno executable to use (TypeScript definitions).
   }
   deriving (Show)
 
@@ -123,9 +125,15 @@ refresh cfg = Db.withDb (cfgDb cfg) $ \conn -> fst <$> modifyWith cfg conn (pure
 data DefSpec = DefSpec
   { specTitle :: Maybe Text
   , specDesc :: Maybe Text
+  , specLang :: Maybe Text
+  -- ^ system-lang: haskell or typescript.
   , specType :: Maybe Text
+  -- ^ The type of @it@: hs-type or ts-type, by language.
   , specProps :: Maybe [Text]
+  -- ^ Property checks: hs-property-check or ts-property-check, by language.
   , specMain :: Maybe Bool
+  , specTarget :: Maybe Text
+  -- ^ ts-target: web or cli.
   , specDeps :: Maybe [Text]
   , specExtra :: [(Text, [Text])]
   -- ^ Arbitrary other keys; each replaces all existing values of that key.
@@ -134,20 +142,27 @@ data DefSpec = DefSpec
   deriving (Show)
 
 emptySpec :: DefSpec
-emptySpec = DefSpec Nothing Nothing Nothing Nothing Nothing Nothing []
+emptySpec = DefSpec Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing []
 
-applySpec :: DefSpec -> Block -> Block
-applySpec DefSpec {..} =
-  foldr (.) id (reverse steps)
+-- | Apply a spec. The language is set first, so the type and properties
+-- go to that language's keys.
+applySpec :: DefSpec -> Block -> Either Text Block
+applySpec DefSpec {..} b0 = do
+  let b1 = maybe id (\l -> setField kLang (T.toLower (T.strip l))) specLang b0
+  lang <- blockLang b1
+  let steps =
+        [maybe id (setField kTitle) specTitle]
+          ++ [maybe id (setField kDesc) specDesc]
+          ++ [maybe id (setField (typeKey lang)) specType]
+          ++ [maybe id (replaceAll (propKey lang)) specProps]
+          ++ [maybe id (\m -> if m then setField kMain "true" else deleteField kMain) specMain]
+          ++ [maybe id (setField kTsTarget . T.toLower . T.strip) specTarget]
+          ++ [maybe id (replaceAll kDep) specDeps]
+          ++ [replaceAll k vs | (k, vs) <- specExtra, not (isHashKey k), k /= kUuid]
+      b2 = foldr (.) id (reverse steps) b1
+  _ <- blockTsTarget b2
+  pure b2
   where
-    steps =
-      [maybe id (setField kTitle) specTitle]
-        ++ [maybe id (setField kDesc) specDesc]
-        ++ [maybe id (setField kType) specType]
-        ++ [maybe id (replaceAll kProp) specProps]
-        ++ [maybe id (\m -> if m then setField kMain "true" else deleteField kMain) specMain]
-        ++ [maybe id (replaceAll kDep) specDeps]
-        ++ [replaceAll k vs | (k, vs) <- specExtra, not (isHashKey k), k /= kUuid]
     replaceAll k [] = deleteField k
     replaceAll k vs = setFields k vs
 
@@ -157,13 +172,12 @@ applySpec DefSpec {..} =
 addDefinition :: Config -> DefSpec -> IO Def
 addDefinition cfg spec = Db.withDb (cfgDb cfg) $ \conn -> do
   u <- UUID.toText <$> UUID.nextRandom
-  let block =
-        normalise
-          . applySpec spec
-          . setField kUuid u
+  block <-
+    either throwBleh (pure . normalise) . applySpec spec
+      . setField kUuid u
           . setField kOutputHash ""
-          . setField kInputHash ""
-          $ emptyBlock
+      . setField kInputHash ""
+      $ emptyBlock
   (defs, ()) <- modifyWith cfg conn $ \bs -> pure (bs ++ [block], ())
   either throwBleh pure (findDef defs u)
 
@@ -171,7 +185,8 @@ updateDefinition :: Config -> Text -> DefSpec -> IO Def
 updateDefinition cfg ref spec = Db.withDb (cfgDb cfg) $ \conn -> do
   (defs, u) <- modifyWith cfg conn $ \bs -> do
     u <- either throwBleh pure (resolveUuid bs ref)
-    pure (map (\b -> if blockUuid b == Just u then applySpec spec b else b) bs, u)
+    bs' <- traverse (\b -> if blockUuid b == Just u then either throwBleh pure (applySpec spec b) else pure b) bs
+    pure (bs', u)
   either throwBleh pure (findDef defs u)
 
 -- | Store an implementation for a definition. Any modules referenced by
@@ -263,9 +278,10 @@ defSummaryJson d =
   object
     [ "uuid" .= defUuid d
     , "module" .= moduleNameFor (defUuid d)
+    , "language" .= langName (defLang d)
     , "title" .= blockTitle (defBlock d)
     , "description" .= blockDesc (defBlock d)
-    , "type" .= field kType (defBlock d)
+    , "type" .= field (typeKey (defLang d)) (defBlock d)
     , "main" .= isMain (defBlock d)
     , "implemented" .= isJust (defCode d)
     , "output_hash" .= defOutputHash d
@@ -279,11 +295,15 @@ defToJson stale d =
   object
     [ "uuid" .= defUuid d
     , "module" .= moduleNameFor (defUuid d)
+    , "language" .= langName (defLang d)
     , "title" .= blockTitle b
     , "description" .= blockDesc b
-    , "type" .= field kType b
+    , "type" .= field (typeKey (defLang d)) b
     , "main" .= isMain b
-    , "property_checks" .= fieldsOf kProp b
+    , "target" .= case (defLang d, isMain b) of
+        (TypeScript, True) -> Just (either (const "?") tsTargetName (blockTsTarget b))
+        _ -> Nothing
+    , "property_checks" .= fieldsOf (propKey (defLang d)) b
     , "dependencies" .= defDeps d
     , "input_hash" .= defInputHash d
     , "output_hash" .= defOutputHash d
@@ -296,6 +316,11 @@ defToJson stale d =
     ]
   where
     b = defBlock d
+
+tsTargetName :: TsTarget -> Text
+tsTargetName = \case
+  Web -> "web"
+  Cli -> "cli"
 
 jsonText :: Value -> Text
 jsonText = TE.decodeUtf8 . BL.toStrict . A.encode

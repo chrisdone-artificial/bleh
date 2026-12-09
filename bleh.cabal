@@ -24,7 +24,9 @@ library
     Bleh.Store
     Bleh.Glob
     Bleh.Codegen
+    Bleh.Exec
     Bleh.Ghc
+    Bleh.Deno
     Bleh.Mcp
   build-depends:
       base >=4.14 && <5

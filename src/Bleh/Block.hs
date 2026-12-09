@@ -6,7 +6,16 @@ module Bleh.Block
     -- * Well-known keys
   , kInputHash, kOutputHash, kUuid, kMain, kDep
   , kType, kProp, kTitle, kDesc
+  , kLang, kTsType, kTsProp, kTsTarget
   , isHashKey
+    -- * Languages
+  , Lang (..)
+  , langName
+  , blockLang
+  , typeKey
+  , propKey
+  , TsTarget (..)
+  , blockTsTarget
     -- * Access
   , field
   , fieldsOf
@@ -42,6 +51,61 @@ kType = "hs-type"
 kProp = "hs-property-check"
 kTitle = "meta-title"
 kDesc = "meta-desc"
+
+kLang, kTsType, kTsProp, kTsTarget :: Text
+kLang = "system-lang"
+kTsType = "ts-type"
+kTsProp = "ts-property-check"
+kTsTarget = "ts-target"
+
+-- | The language a definition is implemented in.
+data Lang = Haskell | TypeScript
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+langName :: Lang -> Text
+langName = \case
+  Haskell -> "haskell"
+  TypeScript -> "typescript"
+
+-- | The block's @system-lang@ (default haskell). Unknown values are an
+-- error.
+blockLang :: Block -> Either Text Lang
+blockLang b = case T.toLower . T.strip <$> field kLang b of
+  Nothing -> Right Haskell
+  Just "" -> Right Haskell
+  Just v
+    | v `elem` ["haskell", "hs"] -> Right Haskell
+    | v `elem` ["typescript", "ts"] -> Right TypeScript
+    | otherwise -> Left ("unknown system-lang: " <> v <> " (expected haskell or typescript)")
+
+-- | The key holding the type of @it@ for a language.
+typeKey :: Lang -> Text
+typeKey = \case
+  Haskell -> kType
+  TypeScript -> kTsType
+
+-- | The key holding property checks for a language.
+propKey :: Lang -> Text
+propKey = \case
+  Haskell -> kProp
+  TypeScript -> kTsProp
+
+-- | What a TypeScript main definition builds to.
+data TsTarget
+  = Web
+  -- ^ @it@ is a React component, rendered into a static HTML page.
+  | Cli
+  -- ^ @it@ takes the command line arguments and is run by deno.
+  deriving (Eq, Show)
+
+-- | The block's @ts-target@ (default web).
+blockTsTarget :: Block -> Either Text TsTarget
+blockTsTarget b = case T.toLower . T.strip <$> field kTsTarget b of
+  Nothing -> Right Web
+  Just "" -> Right Web
+  Just "web" -> Right Web
+  Just "cli" -> Right Cli
+  Just v -> Left ("unknown ts-target: " <> v <> " (expected web or cli)")
 
 -- | Keys computed by the system; never part of the input hash.
 isHashKey :: Text -> Bool

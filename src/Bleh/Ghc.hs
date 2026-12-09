@@ -17,92 +17,19 @@ module Bleh.Ghc
   , propertyCheck
   , compileDefs
   , runDef
-  , writeOutputs
   ) where
 
 import Bleh.Block
+import Bleh.Exec
 import Bleh.Graph
 import Bleh.Store
-import Control.Exception (SomeException, try)
-import Control.Monad (forM, unless)
+import Control.Monad (forM)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust, isNothing)
-import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as T
-import System.Directory (createDirectoryIfMissing, doesFileExist)
-import System.Exit (ExitCode (..))
+import System.Directory (createDirectoryIfMissing)
 import System.FilePath ((</>))
-import System.Process (proc, readCreateProcessWithExitCode)
-import System.Timeout (timeout)
-
-data Outcome = Outcome
-  { outcomeOk :: Bool
-  , outcomeReport :: Text
-  }
-  deriving (Show)
-
--- | Which definitions an operation applies to.
-data Selection
-  = Everything
-  | Only Text
-  -- ^ A uuid (or unique prefix).
-  deriving (Show)
-
-failed :: Text -> Outcome
-failed = Outcome False
-
---------------------------------------------------------------------------------
--- Selection and materialisation
-
--- | Transitive dependency closure (including the roots).
-closure :: Map.Map Text Def -> [Text] -> [Def]
-closure byUuid = go Set.empty []
-  where
-    go _ acc [] = reverse acc
-    go seen acc (u : us)
-      | Set.member u seen = go seen acc us
-      | otherwise = case Map.lookup u byUuid of
-          Nothing -> go (Set.insert u seen) acc us
-          Just d -> go (Set.insert u seen) (d : acc) (defDeps d ++ us)
-
--- | Resolve a selection to the set of definitions to build. For a single
--- definition every definition in its closure must be implemented. For
--- everything, definitions whose closure isn't fully implemented are
--- skipped and reported.
-select :: [Def] -> Selection -> Either Text ([Def], [Text])
-select defs sel = case sel of
-  Only ref -> do
-    d <- findDef defs ref
-    let cl = closure byUuid [defUuid d]
-        missing = filter (isNothing . defCode) cl
-    unless (null missing) $
-      Left ("not implemented: " <> T.intercalate ", " (map describe missing))
-    pure (cl, [])
-  Everything ->
-    let ready d = all (isJust . defCode) (closure byUuid [defUuid d])
-        (ok, notOk) = (filter ready defs, filter (not . ready) defs)
-     in Right (ok, ["skipped (it or a dependency is not implemented): " <> describe d | d <- notOk])
-  where
-    byUuid = Map.fromList [(defUuid d, d) | d <- defs]
-
-describe :: Def -> Text
-describe d = defUuid d <> " (" <> blockTitle (defBlock d) <> ")"
-
--- | Write the generated module of each definition to
--- @output/\<uuid\>/\<output-hash\>.hs@ and return the file paths.
-writeOutputs :: Config -> [Def] -> IO [FilePath]
-writeOutputs cfg defs = fmap concat . forM defs $ \d ->
-  case (defSource d, defOutputHash d) of
-    (Just src, Just oh) -> do
-      let dir = cfgOutput cfg </> T.unpack (defUuid d)
-          path = dir </> (T.unpack oh <> ".hs")
-      createDirectoryIfMissing True dir
-      exists <- doesFileExist path
-      unless exists $ T.writeFile path src
-      pure [path]
-    _ -> pure []
 
 --------------------------------------------------------------------------------
 -- Running processes
@@ -120,37 +47,18 @@ ghcCommonFlags cfg =
 runGhc :: Config -> [String] -> IO (Bool, Text)
 runGhc cfg args = runProcess 600 (cfgGhc cfg) args ""
 
--- | Run a process with a timeout (seconds), returning success and the
--- combined output.
-runProcess :: Int -> FilePath -> [String] -> String -> IO (Bool, Text)
-runProcess secs exe args stdin = do
-  r <- try (timeout (secs * 1000000) (readCreateProcessWithExitCode (proc exe args) stdin))
-  pure $ case r of
-    Left (e :: SomeException) -> (False, "failed to run " <> T.pack exe <> ": " <> T.pack (show e))
-    Right Nothing -> (False, "timed out after " <> T.pack (show secs) <> "s")
-    Right (Just (code, out, err)) ->
-      ( code == ExitSuccess
-      , T.strip (T.pack out <> (if null err then "" else "\n" <> T.pack err))
-          <> case code of
-            ExitSuccess -> ""
-            ExitFailure n -> "\n(exit code " <> T.pack (show n) <> ")"
-      )
-
-withSelection :: [Def] -> Selection -> ([Def] -> [Text] -> IO Outcome) -> IO Outcome
-withSelection defs sel k = case select defs sel of
-  Left e -> pure (failed e)
-  Right (ds, notes) -> case filter (isMain . defBlock) ds of
+-- | Select Haskell definitions; at most one may be the system-main.
+withHaskell :: [Def] -> Selection -> ([Def] -> [Text] -> IO Outcome) -> IO Outcome
+withHaskell defs sel k = withSelection Haskell defs sel $ \ds notes ->
+  case filter (isMain . defBlock) ds of
     (_ : _ : _) -> pure (failed "more than one system-main definition selected")
     _ -> k ds notes
-
-report :: [Text] -> Bool -> Text -> Outcome
-report notes ok body = Outcome ok (T.strip (T.unlines (notes ++ [body])))
 
 --------------------------------------------------------------------------------
 -- Operations
 
 typeCheck :: Config -> [Def] -> Selection -> IO Outcome
-typeCheck cfg defs sel = withSelection defs sel $ \ds notes ->
+typeCheck cfg defs sel = withHaskell defs sel $ \ds notes ->
   if null ds
     then pure (report notes False "nothing to type check")
     else do
@@ -162,7 +70,7 @@ typeCheck cfg defs sel = withSelection defs sel $ \ds notes ->
           else out
 
 compileDefs :: Config -> [Def] -> Selection -> IO Outcome
-compileDefs cfg defs sel = withSelection defs sel $ \ds notes ->
+compileDefs cfg defs sel = withHaskell defs sel $ \ds notes ->
   if null ds
     then pure (report notes False "nothing to compile")
     else do
@@ -187,7 +95,7 @@ compileDefs cfg defs sel = withSelection defs sel $ \ds notes ->
 -- @hs-property-check@ is applied to the definition's @it@. Polymorphic
 -- type variables default to Integer (then Double).
 propertyCheck :: Config -> [Def] -> Selection -> IO Outcome
-propertyCheck cfg defs sel = withSelection defs sel $ \ds notes -> do
+propertyCheck cfg defs sel = withHaskell defs sel $ \ds notes -> do
   let byUuid = Map.fromList [(defUuid d, d) | d <- defs]
       targets = case sel of
         Everything -> ds
@@ -278,7 +186,7 @@ runDef cfg defs ref inputs stdin secs =
               let exe = cfgOutput cfg </> "bin" </> T.unpack (defUuid d)
               (ok, out) <- runProcess secs exe (map T.unpack inputs) (T.unpack stdin)
               pure (Outcome ok out)
-      | otherwise -> withSelection defs (Only (defUuid d)) $ \ds _ -> do
+      | otherwise -> withHaskell defs (Only (defUuid d)) $ \ds _ -> do
           let cl = filter (not . isMain . defBlock) ds
           files <- writeOutputs cfg cl
           let dir = cfgOutput cfg </> "_run"

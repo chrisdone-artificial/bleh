@@ -8,7 +8,7 @@ module Bleh.Graph
   ) where
 
 import Bleh.Block
-import Bleh.Codegen (renderModule)
+import Bleh.Codegen (moduleNameFor, renderModule)
 import Bleh.Hash
 import Data.Char (isHexDigit)
 import Data.Graph (SCC (..), stronglyConnComp)
@@ -18,10 +18,6 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
-
--- | @5d9b37c5-c182-...@ → @M_5d9b37c5_c182_...@
-moduleNameFor :: Text -> Text
-moduleNameFor u = "M_" <> T.replace "-" "_" u
 
 -- | All uuids referenced as @M_xxxxxxxx_xxxx_xxxx_xxxx_xxxxxxxxxxxx@ in
 -- some text.
@@ -52,6 +48,7 @@ data Def = Def
   , defOutputHash :: Maybe Text
   -- ^ sha256 of the generated module source, if implemented.
   , defDeps :: [Text]
+  , defLang :: Lang
   , defCode :: Maybe Text
   -- ^ The implementation matching the current input hash.
   , defSource :: Maybe Text
@@ -73,7 +70,9 @@ computeDefs impls blocks = do
   case [u | (u, n) <- Map.toList (Map.fromListWith (+) [(u, 1 :: Int) | u <- uuids]), n > 1] of
     [] -> pure ()
     dups -> Left ("duplicate system-uuid: " <> T.intercalate ", " dups)
+  langs <- traverse (\b -> either (\e -> Left (blockTitle b <> ": " <> e)) Right (blockLang b)) blocks
   let byUuid = Map.fromList (zip uuids blocks)
+      langOf = Map.fromList (zip uuids langs)
       depsOf = Map.fromList [(u, metadataDeps b) | (u, b) <- zip uuids blocks]
   case [(u, d) | (u, ds) <- Map.toList depsOf, d <- ds, not (Map.member d byUuid)] of
     [] -> pure ()
@@ -81,9 +80,23 @@ computeDefs impls blocks = do
       Left $
         "unknown dependencies: "
           <> T.intercalate ", " [u <> " -> " <> d | (u, d) <- bad]
+  case [ (u, d)
+       | (u, ds) <- Map.toList depsOf
+       , d <- ds
+       , langOf Map.! u /= langOf Map.! d
+       ] of
+    [] -> pure ()
+    bad ->
+      Left $
+        "dependencies must be in the same language: "
+          <> T.intercalate
+            ", "
+            [ u <> " (" <> langName (langOf Map.! u) <> ") -> " <> d <> " (" <> langName (langOf Map.! d) <> ")"
+            | (u, d) <- bad
+            ]
   let sccs = stronglyConnComp [(u, u, depsOf Map.! u) | u <- uuids]
   order <- traverse acyclic sccs
-  let done = foldl (step byUuid depsOf) Map.empty order
+  let done = foldl (step byUuid langOf depsOf) Map.empty order
   pure [done Map.! u | u <- uuids]
   where
     needUuid b = maybe (Left ("block without system-uuid: " <> blockTitle b)) Right (blockUuid b)
@@ -91,20 +104,21 @@ computeDefs impls blocks = do
       AcyclicSCC u -> Right u
       CyclicSCC us -> Left ("dependency cycle: " <> T.intercalate " -> " us)
 
-    step byUuid depsOf acc u =
+    step byUuid langOf depsOf acc u =
       let b = byUuid Map.! u
+          lang = langOf Map.! u
           deps = sort (depsOf Map.! u)
           depOut d = fromMaybe "" (defOutputHash (acc Map.! d))
           ih = inputHash b [(d, depOut d) | d <- deps]
           code = Map.lookup (u, ih) impls
-          src = renderModule (moduleNameFor u) (map moduleNameFor deps) b <$> code
+          src = renderModule lang (moduleNameFor u) [(d, depOut d) | d <- deps] b <$> code
           oh = sha256Hex <$> src
           b' =
             normalise
               . setField kOutputHash (fromMaybe "" oh)
               . setField kInputHash ih
               $ b
-       in Map.insert u (Def b' u ih oh deps code src) acc
+       in Map.insert u (Def b' u ih oh deps lang code src) acc
 
 inputHash :: Block -> [(Text, Text)] -> Text
 inputHash (Block fs) deps =

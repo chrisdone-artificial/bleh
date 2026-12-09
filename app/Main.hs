@@ -1,6 +1,7 @@
 module Main (main) where
 
 import Bleh.Block (blockTitle)
+import Bleh.Deno
 import Bleh.Ghc
 import Bleh.Mcp (serveMcp)
 import Bleh.Parse (renderBlock)
@@ -23,16 +24,21 @@ data Command
   | PropertyCheck (Maybe String)
   | Compile (Maybe String)
   | Run String [String]
+  | TsTypeCheck (Maybe String)
+  | TsPropertyCheck (Maybe String)
+  | TsCompile (Maybe String)
+  | TsRun String [String]
   | Mcp
 
 main :: IO ()
 main = do
   ghcEnv <- lookupEnv "BLEH_GHC"
-  (cfg, cmd) <- execParser (info (helper <*> opts (maybe "ghc" id ghcEnv)) (fullDesc <> progDesc "Metadata-only Haskell definitions, implemented on demand by an LLM"))
+  denoEnv <- lookupEnv "BLEH_DENO"
+  (cfg, cmd) <- execParser (info (helper <*> opts (maybe "ghc" id ghcEnv) (maybe "deno" id denoEnv)) (fullDesc <> progDesc "Metadata-only Haskell and TypeScript definitions, implemented on demand by an LLM"))
   run cfg cmd `catch` \(BlehError e) -> T.hPutStrLn stderr ("error: " <> e) >> exitFailure
 
-opts :: FilePath -> Parser (Config, Command)
-opts defGhc = (,) <$> config <*> commands
+opts :: FilePath -> FilePath -> Parser (Config, Command)
+opts defGhc defDeno = (,) <$> config <*> commands
   where
     config =
       Config
@@ -40,6 +46,7 @@ opts defGhc = (,) <$> config <*> commands
         <*> strOption (long "db" <> metavar "FILE" <> value "bleh.db" <> showDefault <> help "SQLite database")
         <*> strOption (long "output" <> short 'o' <> metavar "DIR" <> value "output" <> showDefault <> help "output directory")
         <*> strOption (long "ghc" <> metavar "PATH" <> value defGhc <> showDefault <> help "ghc executable (env: BLEH_GHC)")
+        <*> strOption (long "deno" <> metavar "PATH" <> value defDeno <> showDefault <> help "deno executable (env: BLEH_DENO)")
     commands =
       hsubparser $
         cmd "refresh" "Assign missing uuids, recompute hashes, rewrite the file and sync the db" (pure Refresh)
@@ -51,6 +58,10 @@ opts defGhc = (,) <$> config <*> commands
           <> cmd "hs-property-check" "Run QuickCheck properties of one definition or all" (PropertyCheck <$> optUuid)
           <> cmd "hs-compile" "Generate output/ and compile with GHC" (Compile <$> optUuid)
           <> cmd "hs-run" "Run a definition with inputs" (Run <$> uuidArg <*> many (strArgument (metavar "INPUT...")))
+          <> cmd "ts-type-check" "Type check one TypeScript definition or all, with deno" (TsTypeCheck <$> optUuid)
+          <> cmd "ts-property-check" "Run fast-check properties of one TypeScript definition or all" (TsPropertyCheck <$> optUuid)
+          <> cmd "ts-compile" "Type check TypeScript and build main definitions (web: output/web/<uuid>/index.html)" (TsCompile <$> optUuid)
+          <> cmd "ts-run" "Run a TypeScript definition with inputs" (TsRun <$> uuidArg <*> many (strArgument (metavar "INPUT...")))
           <> cmd "mcp" "Run the MCP server on stdio" (pure Mcp)
     cmd name desc p = command name (info p (progDesc desc))
     uuidArg = strArgument (metavar "UUID")
@@ -59,9 +70,11 @@ opts defGhc = (,) <$> config <*> commands
       DefSpec
         <$> optional (txt (long "title" <> short 't' <> metavar "TEXT"))
         <*> optional (txt (long "desc" <> short 'd' <> metavar "TEXT"))
-        <*> optional (txt (long "type" <> metavar "TYPE"))
-        <*> (nonEmpty <$> many (txt (long "prop" <> short 'p' <> metavar "EXPR" <> help "hs-property-check (repeatable)")))
+        <*> optional (txt (long "lang" <> metavar "LANG" <> help "system-lang: haskell (default) or typescript"))
+        <*> optional (txt (long "type" <> metavar "TYPE" <> help "hs-type or ts-type, by language"))
+        <*> (nonEmpty <$> many (txt (long "prop" <> short 'p' <> metavar "EXPR" <> help "hs-property-check or ts-property-check, by language (repeatable)")))
         <*> (flag Nothing (Just True) (long "main" <> help "mark as system-main"))
+        <*> optional (txt (long "target" <> metavar "TARGET" <> help "ts-target of a TypeScript main: web (default) or cli"))
         <*> (nonEmpty <$> many (txt (long "dep" <> metavar "UUID" <> help "system-dep (repeatable)")))
         <*> many (option keyValue (long "field" <> metavar "KEY=VALUE" <> help "other metadata (repeatable)"))
     txt = fmap T.pack . strOption
@@ -92,6 +105,12 @@ run cfg = \case
   Run u inputs -> do
     defs <- refresh cfg
     finish =<< runDef cfg defs (T.pack u) (map T.pack inputs) "" 30
+  TsTypeCheck u -> ghcOp tsTypeCheck u
+  TsPropertyCheck u -> ghcOp tsPropertyCheck u
+  TsCompile u -> ghcOp tsCompile u
+  TsRun u inputs -> do
+    defs <- refresh cfg
+    finish =<< tsRun cfg defs (T.pack u) (map T.pack inputs) "" 60
   Mcp -> serveMcp cfg
   where
     ghcOp op u = do

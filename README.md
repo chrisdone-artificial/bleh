@@ -1,13 +1,19 @@
 # bleh
 
-Haskell definitions recorded as **metadata only**. An LLM implements them on
-demand; the code is stored in SQLite, keyed by each definition's input hash.
+Haskell and TypeScript definitions recorded as **metadata only**. An LLM
+implements them on demand; the code is stored in SQLite, keyed by each
+definition's input hash. TypeScript definitions can be React apps, built into a
+self-contained HTML page.
 
 ## Setup
 
     direnv allow          # or: nix develop
     cabal build
-    nix build             # wrapped binary, with a ghc that has QuickCheck
+    nix build             # wrapped binary, with a ghc that has QuickCheck, and deno
+
+The dev shell sets `BLEH_GHC` and `BLEH_DENO`. Deno fetches npm packages
+(react, fast-check) into its cache on first use and pins them in
+`output/deno.lock`.
 
 ## File format (`bleh.defs`)
 
@@ -20,15 +26,20 @@ start with `#` are comments.
 | `system-uuid`        | identity; filled in automatically if blank                      |
 | `system-input-hash`  | sha256 of all metadata + uuid/output hash of each dependency    |
 | `system-output-hash` | sha256 of the generated module source (blank = not implemented) |
+| `system-lang`        | `haskell` (default) or `typescript`                             |
 | `system-main`        | `true`: this definition is the program's `Main`                 |
 | `system-dep`         | explicit dependency uuid (added automatically from code refs)   |
 | `hs-type`            | type of `it`                                                    |
 | `hs-property-check`  | QuickCheck property; a function that takes `it` first           |
+| `ts-type`            | TypeScript type of `it`; `it` is checked against it             |
+| `ts-property-check`  | TypeScript function taking `it` (see below)                     |
+| `ts-target`          | TypeScript main: `web` (default, a React component) or `cli`    |
 | `meta-title`, `meta-desc` | searchable text                                            |
 
 Dependencies are explicit `system-dep` entries, plus any `M_<uuid>`
 reference in the metadata or the code. They form a Merkle DAG, and cycles are
-rejected. When metadata or a dependency's output hash changes, the input hash
+rejected, as are dependencies between definitions in different languages.
+When metadata or a dependency's output hash changes, the input hash
 changes too, so the stored implementation no longer matches and the
 definition (and everything that depends on it) shows as unimplemented. To
 re-approve, implement it again; with no code given, the last implementation is
@@ -43,20 +54,57 @@ body that defines `it`. `import` lines and LANGUAGE pragmas in it are moved to
 the right place. If there is no `it ::` line, the signature comes from
 `hs-type`.
 
+## TypeScript
+
+A definition with `system-lang: typescript` becomes
+`output/<uuid>/<output-hash>.ts`. Its code is a module body that defines `it`
+(`const it = ...`, `function it(...)`); bleh exports it, and checks it against
+`ts-type` if given. Dependencies are imported as `M_<uuid>`, so code refers to
+them as `M_<uuid>.it`, as in Haskell. Code is plain `.ts`: React is written with
+`React.createElement`, never JSX.
+
+`output/deno.json` maps bare imports: `react`, `react-dom/client`,
+`react-dom/server` and `fast-check`. Other `npm:` and `jsr:` specifiers work
+too. TypeScript is strict.
+
+A `ts-property-check` is a function taking `it`. It may return a fast-check
+property (run 100 times), a boolean, or nothing (it passes unless it throws),
+or a promise of one of those. `fc`, `React` and `renderToStaticMarkup` are in
+scope, as are the definition's dependencies:
+
+    ts-property-check: (f) => fc.property(fc.array(fc.integer()), (xs) => f(f(xs)).length === f(xs).length)
+    ts-property-check: (App) => renderToStaticMarkup(React.createElement(App)).includes("0 items")
+
+Main definitions:
+
+- `ts-target: web` (the default): `it` is a React component with no props.
+  `ts-compile` bundles it, with React, into `output/web/<uuid>/index.html`, a
+  single page that opens from disk.
+- `ts-target: cli`: `it` is `(args: string[]) => void | Promise<void>`, run by
+  `ts-run` with the inputs as arguments.
+
+`ts-run` on any other definition applies `it` to the inputs, which are
+TypeScript expressions, and prints the result; a React element is rendered to
+HTML. Code runs under deno with no permissions except reading `NODE_ENV`.
+
 ## CLI
 
     bleh refresh                         # assign uuids, rehash, sync db
-    bleh add -t TITLE -d DESC --type T -p PROP [--main] [--dep UUID] [--field k=v]
+    bleh add -t TITLE -d DESC [--lang typescript] --type T -p PROP [--main] [--target web|cli] [--dep UUID] [--field k=v]
     bleh implement UUID [FILE]           # code from FILE or stdin
     bleh search PATTERN | show UUID
     bleh hs-type-check [UUID]
     bleh hs-property-check [UUID]
     bleh hs-compile [UUID]               # main -> output/bin/<uuid>
     bleh hs-run UUID [INPUT...]
+    bleh ts-type-check [UUID]
+    bleh ts-property-check [UUID]
+    bleh ts-compile [UUID]               # web main -> output/web/<uuid>/index.html
+    bleh ts-run UUID [INPUT...]
     bleh mcp                             # MCP server on stdio
 
-Global options: `--file bleh.defs --db bleh.db --output output --ghc PATH`.
-`BLEH_GHC` also sets the ghc. Uuids can be given as unique prefixes.
+Global options: `--file bleh.defs --db bleh.db --output output --ghc PATH --deno PATH`.
+`BLEH_GHC` and `BLEH_DENO` also set them. Uuids can be given as unique prefixes.
 
 ## MCP
 
@@ -64,4 +112,6 @@ Global options: `--file bleh.defs --db bleh.db --output output --ghc PATH`.
 
 Tools: `add-definition`, `update-definition`, `implement-definition`,
 `search`, `lookup-uuid`, `lookup-hash`, `show-definition`, `hs-type-check`, `hs-property-check`,
-`hs-compile`, `hs-run`.
+`hs-compile`, `hs-run`, `ts-type-check`, `ts-property-check`, `ts-compile`,
+`ts-run`. `add-definition` and `update-definition` take `language` and `target`;
+`type` and `property_checks` go to the keys of the definition's language.
