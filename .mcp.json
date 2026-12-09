@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "bleh": {
+      "command": "cabal",
+      "args": ["run", "-v0", "--project-dir", "/home/chris/Work/chrisdone-artificial/bleh", "bleh", "--",
+               "--file", "/home/chris/Work/chrisdone-artificial/bleh/bleh.defs", "--db", "/home/chris/Work/chrisdone-artificial/bleh/bleh.db", "--output", "/home/chris/Work/chrisdone-artificial/bleh/output", "mcp"],
+      "env": { "BLEH_GHC": "/nix/store/k3rd30p5prgi9ga2r0dci3q6ywr1ly0j-ghc-9.12.4.20261102-with-packages/bin/ghc" }
+    }
+  }
+}
