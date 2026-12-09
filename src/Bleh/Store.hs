@@ -174,8 +174,10 @@ addDefinition cfg spec = Db.withDb (cfgDb cfg) $ \conn -> do
   u <- UUID.toText <$> UUID.nextRandom
   block <-
     either throwBleh (pure . normalise) . applySpec spec
+      -- Every new definition states its language; the spec may change it.
+      . setField kLang (langName Haskell)
       . setField kUuid u
-          . setField kOutputHash ""
+      . setField kOutputHash ""
       . setField kInputHash ""
       $ emptyBlock
   (defs, ()) <- modifyWith cfg conn $ \bs -> pure (bs ++ [block], ())
