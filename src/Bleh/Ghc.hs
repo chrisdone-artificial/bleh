@@ -78,7 +78,7 @@ compileDefs cfg defs sel = withHaskell defs sel $ \ds notes ->
       let mains = filter (isMain . defBlock) ds
           binDir = cfgOutput cfg </> "bin"
           outArgs = case mains of
-            [m] -> ["-o", binDir </> T.unpack (defUuid m)]
+            [m] -> ["-threaded", "-rtsopts", "-o", binDir </> T.unpack (defUuid m)]
             _ -> []
       createDirectoryIfMissing True binDir
       (ok, out) <- runGhc cfg (ghcCommonFlags cfg ++ ["--make", "-O0"] ++ outArgs ++ files)

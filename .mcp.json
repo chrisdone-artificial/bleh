@@ -10,15 +10,15 @@
         "bleh",
         "--",
         "--file",
-        "/home/chris/Work/chrisdone-artificial/bleh/bleh.defs",
+        "/home/chris/Work/chrisdone-artificial/bleh/viewer/bleh.defs",
         "--db",
-        "/home/chris/Work/chrisdone-artificial/bleh/bleh.db",
+        "/home/chris/Work/chrisdone-artificial/bleh/viewer/bleh.db",
         "--output",
-        "/home/chris/Work/chrisdone-artificial/bleh/output",
+        "/home/chris/Work/chrisdone-artificial/bleh/viewer/output",
         "mcp"
       ],
       "env": {
-        "BLEH_GHC": "/nix/store/k3rd30p5prgi9ga2r0dci3q6ywr1ly0j-ghc-9.12.4.20261102-with-packages/bin/ghc",
+        "BLEH_GHC": "/nix/store/s51608nissgv1v59yxk4ifhsraqkdkxl-ghc-9.12.4.20261102-with-packages/bin/ghc",
         "BLEH_DENO": "/nix/store/6sq4ljsr9ncsbfi0wz8x6x17imqf1xy9-deno-2.9.8/bin/deno"
       }
     }

@@ -14,7 +14,11 @@
 
         # The GHC that bleh shells out to when compiling / type checking /
         # property checking generated code. QuickCheck must be available.
-        runtimeGhc = hpkgs.ghcWithPackages (p: [ p.QuickCheck p.containers p.text ]);
+        runtimeGhc = hpkgs.ghcWithPackages (p: [
+          p.QuickCheck p.containers p.text
+          # for programs bleh builds: web servers and reading bleh.db
+          p.aeson p.http-types p.sqlite-simple p.wai p.warp
+        ]);
 
         # The deno that bleh uses for TypeScript definitions: type checking,
         # running, fast-check properties and bundling React apps. npm
