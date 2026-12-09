@@ -1,0 +1,301 @@
+-- | High level operations over the definitions file and the SQLite db.
+--
+-- Every operation re-reads the file (so hand edits are picked up),
+-- assigns uuids to blocks lacking one, recomputes all hashes, and writes
+-- the file and the db back if anything changed.
+module Bleh.Store
+  ( Config (..)
+  , BlehError (..)
+  , throwBleh
+  , Def (..)
+  , refresh
+  , addDefinition
+  , updateDefinition
+  , implementDefinition
+  , findDef
+  , findByHash
+  , searchDefs
+  , latestImplementation
+  , defToJson
+  , defSummaryJson
+  , DefSpec (..)
+  , emptySpec
+  , applySpec
+  ) where
+
+import Bleh.Block
+import qualified Bleh.Db as Db
+import Bleh.Glob
+import Bleh.Graph
+import Bleh.Parse
+import Control.Exception (Exception, throwIO)
+import Control.Monad (unless, when)
+import Data.Aeson (Value, object, (.=))
+import qualified Data.Aeson as A
+import qualified Data.ByteString.Lazy as BL
+import Data.List (find)
+import Data.Maybe (isJust)
+import Data.Text (Text)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+import qualified Data.Text.IO as T
+import qualified Data.UUID as UUID
+import qualified Data.UUID.V4 as UUID
+import Database.SQLite.Simple (Connection)
+import System.Directory (doesFileExist)
+
+data Config = Config
+  { cfgFile :: FilePath
+  -- ^ The definitions file.
+  , cfgDb :: FilePath
+  -- ^ The SQLite database.
+  , cfgOutput :: FilePath
+  -- ^ Directory for generated code and build products.
+  , cfgGhc :: FilePath
+  -- ^ The ghc executable to use.
+  }
+  deriving (Show)
+
+newtype BlehError = BlehError Text
+  deriving (Show)
+
+instance Exception BlehError
+
+throwBleh :: Text -> IO a
+throwBleh = throwIO . BlehError
+
+--------------------------------------------------------------------------------
+-- Core load/modify/save cycle
+
+readBlocks :: Config -> IO ([Block], Text)
+readBlocks cfg = do
+  exists <- doesFileExist (cfgFile cfg)
+  if not exists
+    then pure ([], "")
+    else do
+      src <- T.readFile (cfgFile cfg)
+      case parseBlocks src of
+        Left e -> throwBleh (T.pack (cfgFile cfg) <> ": " <> e)
+        Right bs -> pure (bs, src)
+
+ensureUuid :: Block -> IO Block
+ensureUuid b = case blockUuid b of
+  Just _ -> pure b
+  Nothing -> do
+    u <- UUID.toText <$> UUID.nextRandom
+    pure (normalise (setField kUuid u b))
+
+-- | Read the file, transform its blocks, recompute everything and save.
+-- If the transformation or the hash computation fails, nothing is
+-- written.
+modifyWith :: Config -> Connection -> ([Block] -> IO ([Block], a)) -> IO ([Def], a)
+modifyWith cfg conn f = do
+  (blocks0, original) <- readBlocks cfg
+  (blocks1, a) <- f blocks0
+  blocks <- mapM ensureUuid blocks1
+  impls <- Db.loadImpls conn
+  defs <- either throwBleh pure (computeDefs impls blocks)
+  let rendered = renderBlocks (map defBlock defs)
+  when (rendered /= original) $ T.writeFile (cfgFile cfg) rendered
+  Db.syncBlocks conn (zipWith toRow [0 ..] defs)
+  pure (defs, a)
+  where
+    toRow i d =
+      Db.BlockRow
+        { brUuid = defUuid d
+        , brPosition = i
+        , brInputHash = defInputHash d
+        , brOutputHash = defOutputHash d
+        , brTitle = blockTitle (defBlock d)
+        , brDesc = blockDesc (defBlock d)
+        , brMetadata = jsonText (A.toJSON (map (\(k, v) -> [k, v]) (blockFields (defBlock d))))
+        }
+
+-- | Assign missing uuids, recompute hashes, rewrite the file and sync
+-- the db.
+refresh :: Config -> IO [Def]
+refresh cfg = Db.withDb (cfgDb cfg) $ \conn -> fst <$> modifyWith cfg conn (pure . (,()))
+
+--------------------------------------------------------------------------------
+-- Definition specs (used by both the CLI and MCP)
+
+-- | A partial description of a definition's metadata.
+data DefSpec = DefSpec
+  { specTitle :: Maybe Text
+  , specDesc :: Maybe Text
+  , specType :: Maybe Text
+  , specProps :: Maybe [Text]
+  , specMain :: Maybe Bool
+  , specDeps :: Maybe [Text]
+  , specExtra :: [(Text, [Text])]
+  -- ^ Arbitrary other keys; each replaces all existing values of that key.
+  -- An empty list deletes the key.
+  }
+  deriving (Show)
+
+emptySpec :: DefSpec
+emptySpec = DefSpec Nothing Nothing Nothing Nothing Nothing Nothing []
+
+applySpec :: DefSpec -> Block -> Block
+applySpec DefSpec {..} =
+  foldr (.) id (reverse steps)
+  where
+    steps =
+      [maybe id (setField kTitle) specTitle]
+        ++ [maybe id (setField kDesc) specDesc]
+        ++ [maybe id (setField kType) specType]
+        ++ [maybe id (replaceAll kProp) specProps]
+        ++ [maybe id (\m -> if m then setField kMain "true" else deleteField kMain) specMain]
+        ++ [maybe id (replaceAll kDep) specDeps]
+        ++ [replaceAll k vs | (k, vs) <- specExtra, not (isHashKey k), k /= kUuid]
+    replaceAll k [] = deleteField k
+    replaceAll k vs = setFields k vs
+
+--------------------------------------------------------------------------------
+-- Operations
+
+addDefinition :: Config -> DefSpec -> IO Def
+addDefinition cfg spec = Db.withDb (cfgDb cfg) $ \conn -> do
+  u <- UUID.toText <$> UUID.nextRandom
+  let block =
+        normalise
+          . applySpec spec
+          . setField kUuid u
+          . setField kOutputHash ""
+          . setField kInputHash ""
+          $ emptyBlock
+  (defs, ()) <- modifyWith cfg conn $ \bs -> pure (bs ++ [block], ())
+  either throwBleh pure (findDef defs u)
+
+updateDefinition :: Config -> Text -> DefSpec -> IO Def
+updateDefinition cfg ref spec = Db.withDb (cfgDb cfg) $ \conn -> do
+  (defs, u) <- modifyWith cfg conn $ \bs -> do
+    u <- either throwBleh pure (resolveUuid bs ref)
+    pure (map (\b -> if blockUuid b == Just u then applySpec spec b else b) bs, u)
+  either throwBleh pure (findDef defs u)
+
+-- | Store an implementation for a definition. Any modules referenced by
+-- the code that are not yet dependencies are added as @system-dep@
+-- entries first (which changes the input hash), then the code is stored
+-- against the resulting input hash.
+--
+-- If no code is given, the most recent implementation is re-used: this
+-- re-approves an implementation that went stale because its metadata or
+-- a dependency changed.
+implementDefinition :: Config -> Text -> Maybe Text -> IO Def
+implementDefinition cfg ref mcode = Db.withDb (cfgDb cfg) $ \conn -> do
+  (defs, (u, code)) <- modifyWith cfg conn $ \bs -> do
+    u <- either throwBleh pure (resolveUuid bs ref)
+    code <- case mcode of
+      Just c -> pure c
+      Nothing ->
+        Db.latestImpl conn u
+          >>= maybe (throwBleh ("no previous implementation of " <> u)) (pure . snd)
+    when (T.null (T.strip code)) $ throwBleh "empty implementation"
+    let known = [x | Just x <- map blockUuid bs]
+        refs = filter (/= u) (refsIn code)
+        unknown = filter (`notElem` known) refs
+    unless (null unknown) $
+      throwBleh ("code references unknown definitions: " <> T.intercalate ", " unknown)
+    let addDeps b =
+          let missing = filter (`notElem` metadataDeps b) refs
+           in foldl (flip (addField kDep)) b missing
+    pure (map (\b -> if blockUuid b == Just u then addDeps b else b) bs, (u, code))
+  def <- either throwBleh pure (findDef defs u)
+  Db.insertImpl conn u (defInputHash def) code
+  (defs', ()) <- modifyWith cfg conn (pure . (,()))
+  either throwBleh pure (findDef defs' u)
+
+latestImplementation :: Config -> Text -> IO (Maybe (Text, Text))
+latestImplementation cfg u = Db.withDb (cfgDb cfg) $ \conn -> Db.latestImpl conn u
+
+--------------------------------------------------------------------------------
+-- Lookup
+
+-- | Resolve a uuid or unique uuid prefix.
+resolveUuid :: [Block] -> Text -> Either Text Text
+resolveUuid bs ref =
+  case filter (T.isPrefixOf r) [u | Just u <- map blockUuid bs] of
+    [u] -> Right u
+    [] -> Left ("no definition with uuid " <> ref)
+    us
+      | r `elem` us -> Right r
+      | otherwise -> Left ("ambiguous uuid prefix " <> ref)
+  where
+    r = T.toLower (T.strip ref)
+
+findDef :: [Def] -> Text -> Either Text Def
+findDef defs ref = do
+  u <- resolveUuid (map defBlock defs) ref
+  maybe (Left ("no definition with uuid " <> ref)) Right (find ((== u) . defUuid) defs)
+
+-- | Find by output hash (or unique prefix of one). Falls back to input
+-- hash.
+findByHash :: [Def] -> Text -> Either Text Def
+findByHash defs ref =
+  case filter (matches . defOutputHash) defs of
+    [d] -> Right d
+    [] -> case filter (matches . Just . defInputHash) defs of
+      [d] -> Right d
+      [] -> Left ("no definition with hash " <> ref)
+      _ -> Left ("ambiguous hash prefix " <> ref)
+    _ -> Left ("ambiguous hash prefix " <> ref)
+  where
+    r = T.toLower (T.strip ref)
+    matches = maybe False (T.isPrefixOf r)
+
+-- | Glob over title and description.
+searchDefs :: [Def] -> Text -> [Def]
+searchDefs defs pat =
+  [ d
+  | d <- defs
+  , let b = defBlock d
+  , T.null (T.strip pat)
+      || searchMatch pat (blockTitle b)
+      || searchMatch pat (blockDesc b)
+  ]
+
+--------------------------------------------------------------------------------
+-- JSON views
+
+defSummaryJson :: Def -> Value
+defSummaryJson d =
+  object
+    [ "uuid" .= defUuid d
+    , "module" .= moduleNameFor (defUuid d)
+    , "title" .= blockTitle (defBlock d)
+    , "description" .= blockDesc (defBlock d)
+    , "type" .= field kType (defBlock d)
+    , "main" .= isMain (defBlock d)
+    , "implemented" .= isJust (defCode d)
+    , "output_hash" .= defOutputHash d
+    ]
+
+-- | Full view. The optional stale implementation is the most recent code
+-- stored for an older input hash; it is only shown when there's no
+-- current implementation.
+defToJson :: Maybe (Text, Text) -> Def -> Value
+defToJson stale d =
+  object
+    [ "uuid" .= defUuid d
+    , "module" .= moduleNameFor (defUuid d)
+    , "title" .= blockTitle b
+    , "description" .= blockDesc b
+    , "type" .= field kType b
+    , "main" .= isMain b
+    , "property_checks" .= fieldsOf kProp b
+    , "dependencies" .= defDeps d
+    , "input_hash" .= defInputHash d
+    , "output_hash" .= defOutputHash d
+    , "implemented" .= isJust (defCode d)
+    , "code" .= defCode d
+    , "stale_code" .= case (defCode d, stale) of
+        (Nothing, Just (ih, c)) | ih /= defInputHash d -> Just c
+        _ -> Nothing
+    , "metadata" .= map (\(k, v) -> object ["key" .= k, "value" .= v]) (blockFields b)
+    ]
+  where
+    b = defBlock d
+
+jsonText :: Value -> Text
+jsonText = TE.decodeUtf8 . BL.toStrict . A.encode

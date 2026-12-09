@@ -1,0 +1,99 @@
+-- | A block is an ordered list of key/value pairs describing a single
+-- Haskell definition. Keys may repeat (e.g. @hs-property-check@).
+module Bleh.Block
+  ( Block (..)
+  , emptyBlock
+    -- * Well-known keys
+  , kInputHash, kOutputHash, kUuid, kMain, kDep
+  , kType, kProp, kTitle, kDesc
+  , isHashKey
+    -- * Access
+  , field
+  , fieldsOf
+  , setField
+  , setFields
+  , addField
+  , deleteField
+  , blockUuid
+  , blockTitle
+  , blockDesc
+  , isMain
+  , normalise
+  ) where
+
+import Data.List (partition)
+import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Text (Text)
+import qualified Data.Text as T
+
+newtype Block = Block {blockFields :: [(Text, Text)]}
+  deriving (Eq, Show)
+
+emptyBlock :: Block
+emptyBlock = Block []
+
+kInputHash, kOutputHash, kUuid, kMain, kDep, kType, kProp, kTitle, kDesc :: Text
+kInputHash = "system-input-hash"
+kOutputHash = "system-output-hash"
+kUuid = "system-uuid"
+kMain = "system-main"
+kDep = "system-dep"
+kType = "hs-type"
+kProp = "hs-property-check"
+kTitle = "meta-title"
+kDesc = "meta-desc"
+
+-- | Keys computed by the system; never part of the input hash.
+isHashKey :: Text -> Bool
+isHashKey k = k == kInputHash || k == kOutputHash
+
+-- | First value for a key.
+field :: Text -> Block -> Maybe Text
+field k = listToMaybe . fieldsOf k
+
+-- | All values for a key, in order.
+fieldsOf :: Text -> Block -> [Text]
+fieldsOf k (Block fs) = [v | (k', v) <- fs, k' == k]
+
+-- | Set a single-valued key: replaces the first occurrence (dropping any
+-- others) or appends.
+setField :: Text -> Text -> Block -> Block
+setField k v = setFields k [v]
+
+-- | Replace all values of a key. The new values go where the first old
+-- occurrence was, or at the end if the key was absent.
+setFields :: Text -> [Text] -> Block -> Block
+setFields k vs (Block fs) =
+  case break ((== k) . fst) fs of
+    (before, _ : after) -> Block (before ++ map (k,) vs ++ filter ((/= k) . fst) after)
+    (_, []) -> Block (fs ++ map (k,) vs)
+
+addField :: Text -> Text -> Block -> Block
+addField k v (Block fs) = Block (fs ++ [(k, v)])
+
+deleteField :: Text -> Block -> Block
+deleteField k (Block fs) = Block (filter ((/= k) . fst) fs)
+
+blockUuid :: Block -> Maybe Text
+blockUuid b = case T.strip <$> field kUuid b of
+  Just u | not (T.null u) -> Just u
+  _ -> Nothing
+
+blockTitle :: Block -> Text
+blockTitle = fromMaybe "" . field kTitle
+
+blockDesc :: Block -> Text
+blockDesc = fromMaybe "" . field kDesc
+
+isMain :: Block -> Bool
+isMain b = case T.toLower . T.strip <$> field kMain b of
+  Just v -> v `elem` ["true", "yes", "1"]
+  Nothing -> False
+
+-- | Canonical field order: system hash/uuid keys first (as in the
+-- documented format), then everything else in its original order.
+normalise :: Block -> Block
+normalise (Block fs) =
+  let (sys, rest) = partition ((`elem` [kInputHash, kOutputHash, kUuid]) . fst) fs
+      pick k = take 1 [kv | kv@(k', _) <- sys, k' == k]
+   in Block (pick kInputHash ++ pick kOutputHash ++ pick kUuid ++ rest)

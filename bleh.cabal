@@ -1,0 +1,68 @@
+cabal-version:      3.0
+name:               bleh
+version:            0.1.0.0
+synopsis:           Metadata-only Haskell definitions, implemented on demand by an LLM
+build-type:         Simple
+
+common shared
+  default-language: GHC2021
+  ghc-options:      -Wall
+  default-extensions:
+    OverloadedStrings
+    LambdaCase
+    RecordWildCards
+
+library
+  import:           shared
+  hs-source-dirs:   src
+  exposed-modules:
+    Bleh.Block
+    Bleh.Parse
+    Bleh.Hash
+    Bleh.Graph
+    Bleh.Db
+    Bleh.Store
+    Bleh.Glob
+    Bleh.Codegen
+    Bleh.Ghc
+    Bleh.Mcp
+  build-depends:
+      base >=4.14 && <5
+    , aeson
+    , aeson-pretty
+    , base16-bytestring
+    , bytestring
+    , containers
+    , cryptohash-sha256
+    , directory
+    , filepath
+    , process
+    , sqlite-simple
+    , text
+    , time
+    , uuid
+    , scientific
+    , vector
+
+executable bleh
+  import:           shared
+  hs-source-dirs:   app
+  main-is:          Main.hs
+  ghc-options:      -threaded -rtsopts
+  build-depends:
+      base
+    , bleh
+    , optparse-applicative
+    , text
+
+test-suite bleh-test
+  import:           shared
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test
+  main-is:          Main.hs
+  ghc-options:      -Wno-x-partial
+  build-depends:
+      base
+    , bleh
+    , containers
+    , text
