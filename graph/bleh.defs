@@ -1,0 +1,131 @@
+---
+system-input-hash: 0a50cdba3c029c25d1c4710ba78044d4bc239abec3e25f78ea424fbcc7865f50
+system-output-hash: f5caacc9e4674ed8489a59c525586a7ee9f06093dcb68363307495ef19b713d0
+system-uuid: 4851fa24-e78b-4c84-bfb5-a51e2c7d836b
+system-lang: typescript
+meta-title: short id
+meta-desc: The first 10 characters of a uuid or hash, for compact display.
+ts-type: (s: string) => string
+ts-property-check: (f) => fc.property(fc.string(), (s) => f(s).length <= 10 && s.startsWith(f(s)))
+ts-property-check: (f) => fc.property(fc.string({ minLength: 10 }), (s) => f(s).length === 10)
+ts-property-check: (f) => f("0123456789abcdef") === "0123456789"
+---
+system-input-hash: 177beb18ed7d0cf75f0137d6b07c1f9d6b880cb6dffd65bc4402f309189f7ba3
+system-output-hash: b3af8bb180dabde8fdd3add526d2575b07cf5fc6eed577e63d6c2d60a5e38f62
+system-uuid: d9ed708e-e733-450e-a541-9d6e8d75a23e
+system-lang: typescript
+meta-title: code highlighter
+meta-desc: Split Haskell or TypeScript source code into tokens for syntax highlighting: keywords, strings, comments, numbers, M_<uuid> references, capitalised names (types) and plain text. The language is "haskell" or "typescript". Lossless: joining the token texts gives back the code.
+ts-type: (code: string, lang: string) => { kind: string; text: string }[]
+ts-property-check: (hl) => fc.property(fc.string({ unit: "binary" }), fc.constantFrom("haskell", "typescript"), (s, l) => hl(s, l).map((t) => t.text).join("") === s)
+ts-property-check: (hl) => fc.property(fc.string({ unit: fc.constantFrom("-", "{", "}", "\"", "'", "/", "*", "`", "\\", "\n", " ", "x", "1") }), fc.constantFrom("haskell", "typescript"), (s, l) => hl(s, l).map((t) => t.text).join("") === s)
+ts-property-check: (hl) => { const ks = hl("import Data.List -- c\nx = \"s\" + 1", "haskell").map((t): string => t.kind); return ["keyword", "type", "comment", "string", "number"].every((k) => ks.includes(k)); }
+ts-property-check: (hl) => { const ks = hl("const x: Foo = \"a\" + 2; // c", "typescript").map((t): string => t.kind); return ["keyword", "type", "comment", "string", "number"].every((k) => ks.includes(k)); }
+ts-property-check: (hl) => hl("M" + "_02fdcce0_887d_43ed_84f0_0ceee8c00b85" + ".it", "haskell")[0].kind === "ref"
+---
+system-input-hash: 42b1b5c3002e02f29f69d16d7bdd7ebc09579c736a7f391fdfb8166c41de7ffb
+system-output-hash: 70ef85d314c57c802b8224108bdcbf2f463d65cc2b05659c0642c67e8c1a0c00
+system-uuid: a13801d9-9f43-4b2c-b05d-8f39356e410b
+system-lang: typescript
+meta-title: layout
+meta-desc: Lay out a directed graph top to bottom with dagre: given boxes (id, width, height) and links (source, target), return each box's top-left position, sources above their targets. Links to unknown ids and self-links are ignored.
+ts-type: (nodes: { id: string; width: number; height: number }[], edges: { source: string; target: string }[]) => Record<string, { x: number; y: number }>
+ts-property-check: (lay) => { const p = lay([{ id: "a", width: 100, height: 40 }, { id: "b", width: 100, height: 40 }, { id: "c", width: 100, height: 40 }], [{ source: "a", target: "b" }, { source: "b", target: "c" }]); return p.a.y + 40 <= p.b.y && p.b.y + 40 <= p.c.y; }
+ts-property-check: (lay) => fc.property(fc.integer({ min: 0, max: 30 }), (n) => { const ns = Array.from({ length: n }, (_, i) => ({ id: "n" + i, width: 50, height: 20 })); const p = lay(ns, [{ source: "n0", target: "missing" }]); return Object.keys(p).length === n && Object.values(p).every((q) => Number.isFinite(q.x) && Number.isFinite(q.y)); })
+ts-property-check: (lay) => fc.property(fc.integer({ min: 2, max: 12 }), (n) => { const ns = Array.from({ length: n }, (_, i) => ({ id: "n" + i, width: 80, height: 30 })); const p = lay(ns, []); return ns.every((a, i) => ns.every((b, j) => i === j || p[a.id].x + 80 <= p[b.id].x || p[b.id].x + 80 <= p[a.id].x || p[a.id].y + 30 <= p[b.id].y || p[b.id].y + 30 <= p[a.id].y)); })
+---
+system-input-hash: 6e7cca2a5a4a34c2715c4f0f6edc3c427e4769fbef2488c657efa628f226bb34
+system-output-hash: 5f2afbd3ceb6df2fe312a0c83ffed7783792fcda54fe74459061815ce7651c7a
+system-uuid: dc32dae2-6209-47cc-8e76-a0b6b61dae82
+system-lang: typescript
+meta-title: block node
+meta-desc: React Flow node for a block in the dependency graph: language badges (and main), the full title, the uuid and input hash shortened with short id, the output hash shortened as a link that calls onOpen (or "not implemented"), and the description behind an expand toggle. Dependencies connect at the bottom, dependents at the top.
+ts-type: (props: { data: { uuid: string; title: string; description: string; inputHash: string; outputHash: string | null; languages: string[]; main: boolean; onOpen: (outputHash: string) => void } }) => React.ReactElement
+ts-property-check: async (Node) => { const { ReactFlowProvider } = await import("npm:@xyflow/react@^12"); const html = renderToStaticMarkup(React.createElement(ReactFlowProvider, null, React.createElement(Node, { data: { uuid: "0123456789abcdef", title: "T", description: "D", inputHash: "aaaaaaaaaabbbb", outputHash: "ccccccccccdddd", languages: ["haskell", "typescript"], main: false, onOpen: () => {} } }))); return html.includes(">0123456789<") && html.includes(">cccccccccc<") && html.includes(">aaaaaaaaaa<") && html.includes(">T<") && !html.includes(">D<") && html.includes("bg-lang-typescript"); }
+ts-property-check: async (Node) => { const { ReactFlowProvider } = await import("npm:@xyflow/react@^12"); const html = renderToStaticMarkup(React.createElement(ReactFlowProvider, null, React.createElement(Node, { data: { ...{ uuid: "0123456789abcdef", title: "T", description: "D", inputHash: "aaaaaaaaaabbbb", outputHash: "ccccccccccdddd", languages: ["haskell", "typescript"], main: false, onOpen: () => {} }, outputHash: null, description: "" } }))); return html.includes("not implemented") && !html.includes("bg-open") && !html.includes("description"); }
+system-dep: 4851fa24-e78b-4c84-bfb5-a51e2c7d836b
+---
+system-input-hash: 689fb90bb87d362855103662d40c14ed0b67fba82317801b1e37039999286db7
+system-output-hash: 87dc821579225ca9deb540097a6db71d9dd98679d2de8a38f98b3005fd157d74
+system-uuid: 54eb40cc-616b-4dad-9188-7e51eb8ec3a2
+system-lang: typescript
+meta-title: implementation dialog
+meta-desc: Modal pop-up showing one definition's implementation, highlighted (code highlighter) in its first language, with its title, languages and short uuid and output hash. While loading it says so; on failure it shows the error. Closes with the Close button, Escape, or a click outside it.
+ts-type: (props: { title: string; uuid: string; outputHash: string; languages: string[]; loaded: { state: "loading" } | { state: "ok"; code: string } | { state: "error"; message: string }; onClose: () => void }) => React.ReactElement
+ts-property-check: (D) => { const html = renderToStaticMarkup(React.createElement(D, { title: "T", uuid: "0123456789abcdef", outputHash: "ccccccccccdddd", languages: ["haskell"], loaded: { state: "ok", code: "it = 42" }, onClose: () => {} })); return html.includes("role=\"dialog\"") && html.includes(">42<") && html.includes("Close") && html.includes("cccccccccc") && !html.includes("ccccccccccd"); }
+ts-property-check: (D) => renderToStaticMarkup(React.createElement(D, { title: "T", uuid: "u", outputHash: "o", languages: ["typescript"], loaded: { state: "error", message: "boom" }, onClose: () => {} })).includes("boom")
+system-dep: d9ed708e-e733-450e-a541-9d6e8d75a23e
+system-dep: 4851fa24-e78b-4c84-bfb5-a51e2c7d836b
+---
+system-input-hash: b097298dcca7e6c53a4dda353dc6765adc0f93bb0177ff434d7e185c1e69c53c
+system-output-hash: e8ed16e126d526b53eac3ce9441bd2c0136680edbc506b157a23c3e22db0f8f2
+system-uuid: 7a3c4999-0b5b-45f9-907a-9b13d7978a04
+system-lang: typescript
+meta-title: bleh graph (web)
+meta-desc: Web front end of the bleh graph: fetches /api/graph (served by the bleh graph (server)) and shows every block as a block node in a React Flow canvas, laid out with layout, with an arrow from each block to each of its dependencies, plus controls and a minimap. Clicking an output hash fetches /api/module/<output-hash> and shows it in the implementation dialog. Has a Reload button.
+ts-type: () => React.ReactElement
+ts-property-check: (App) => { const html = renderToStaticMarkup(React.createElement(App)); return html.includes("Loading the graph") && html.includes(".react-flow__node"); }
+system-main: true
+ts-target: web
+system-dep: dc32dae2-6209-47cc-8e76-a0b6b61dae82
+system-dep: a13801d9-9f43-4b2c-b05d-8f39356e410b
+system-dep: 54eb40cc-616b-4dad-9188-7e51eb8ec3a2
+---
+system-input-hash: d198367ffafbfb66e90d63cb9fc6a8f4d84c1541c8baf166a99dc5575b4dea67
+system-output-hash: 6f110d1e3bb7cc213bf6c365b64c026902db0fe61c6f9767a16c1426bac1309b
+system-uuid: bfe35514-6686-4eeb-9b26-2912cfd92d48
+system-lang: haskell
+meta-title: metadata deps
+meta-desc: A block's dependencies from its metadata (key/value pairs) and its own uuid, as bleh computes them: system-dep values, then every M_<uuid> reference in the other values (not the uuid or hash keys), without repeats or the block itself.
+hs-type: [(String, String)] -> String -> [String]
+hs-property-check: \f -> f [("system-dep", " a "), ("system-dep", "b")] "x" == ["a", "b"]
+hs-property-check: \f -> f [("meta-desc", "uses M" ++ "_0123abcd_0000_4000_8000_0123456789ab.it and M" ++ "_0123ABCD_0000_4000_8000_0123456789AB")] "x" == ["0123abcd-0000-4000-8000-0123456789ab"]
+hs-property-check: \f self -> self `notElem` f [("system-dep", self), ("system-dep", "other")] self
+hs-property-check: \f -> null (f [("system-uuid", "M" ++ "_0123abcd_0000_4000_8000_0123456789ab"), ("meta-desc", "M_ not a ref")] "x")
+---
+system-input-hash: 171a5e762a0ead910c150bcae4fd5e8bdab9e2376e69c21fd60679df936a9008
+system-output-hash: 1b00f43df9fb553e64675a73618510ddd5f2da5d66f875d9e70f9494e2c026d4
+system-uuid: 1e9d6206-4182-46f9-bb66-b0d7df37c479
+system-lang: haskell
+meta-title: load graph
+meta-desc: Read every block from a bleh.db (in file order) as JSON for the graph: [{uuid, title, description, inputHash, outputHash (null if not implemented), languages, main, dependencies}], with dependencies from metadata deps.
+hs-type: FilePath -> IO Value
+system-dep: bfe35514-6686-4eeb-9b26-2912cfd92d48
+---
+system-input-hash: 4a3130a8ae165d32bd8bd9e2c1470250f56e9876eb71bc988d7aa5604b96e1d5
+system-output-hash: 48fa528fbc1e5efccf175e8e044ddf241fe9cca0158ac95a05f5e1b716f755a7
+system-uuid: 9dee08ff-b9d1-4408-9310-f8399b097e18
+system-lang: haskell
+meta-title: lookup implementation
+meta-desc: Given the path of a bleh.db and an output hash, find the definition with that output hash and return its uuid and the implementation code stored for its current input hash, or Nothing.
+hs-type: FilePath -> String -> IO (Maybe (String, String))
+---
+system-input-hash: c3d7c3de1a87668873682a1b0ec288e147fd4d0b73a7bfff2c4e004f61e4cf84
+system-output-hash: d381fdd346da66c514719c557c934915999209910e20ca1423f77af3dea51ad7
+system-uuid: 56ace7ea-7699-46dc-9690-2d2f7f619190
+system-lang: haskell
+meta-title: is output hash
+meta-desc: Is a string a well-formed output hash: 64 lowercase hex digits.
+hs-type: String -> Bool
+hs-property-check: \f -> forAll (vectorOf 64 (elements "0123456789abcdef")) f
+hs-property-check: \f s -> f s == (length s == 64 && all (`elem` "0123456789abcdef") s)
+---
+system-input-hash: df5b31f668fcdf1d70787bb79e75d31b4e18cf7d118401d28d98389f4baa2256
+system-output-hash: b49caee306aab50a4125440b443ea5f7dada4614c6a010b75a1d2b2524c456b6
+system-uuid: 5bc14f3a-d614-444a-9c69-4bad742b1d02
+system-lang: haskell
+meta-title: graph application
+meta-desc: WAI application of the bleh graph, given the paths of a bleh.db and the built front-end page. GET / serves the page; GET /api/graph returns every block (load graph); GET /api/module/<output-hash> returns {uuid, code} for the definition with that output hash (lookup implementation), 400 for a malformed hash and 404 if there is none. Other paths are 404, other methods 405.
+hs-type: FilePath -> FilePath -> Network.Wai.Application
+system-dep: 1e9d6206-4182-46f9-bb66-b0d7df37c479
+system-dep: 56ace7ea-7699-46dc-9690-2d2f7f619190
+system-dep: 9dee08ff-b9d1-4408-9310-f8399b097e18
+---
+system-input-hash: 40b39dd780d68f75a6b8f20574222be8b03997fee65b51ba51406effff098029
+system-output-hash: 8a0cb2ab111e1b653b4498cd698d0df88730bb8d6fbd020bc4ad82c4fae37a4e
+system-uuid: ce4d79f1-0963-43cf-aecf-e77382f75762
+system-lang: haskell
+meta-title: bleh graph (server)
+meta-desc: Main of the bleh graph: serves graph application with warp. Arguments, all optional: PORT (8090), path of the bleh.db whose blocks to show (bleh.db), path of the built bleh graph (web) page (output/web/7a3c4999-0b5b-45f9-907a-9b13d7978a04/index.html); relative paths are from the working directory.
+system-main: true
+system-dep: 5bc14f3a-d614-444a-9c69-4bad742b1d02

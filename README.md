@@ -128,6 +128,20 @@ and the front end shows the limit and reports a refused preview.
     bleh hs-compile                          # build the server
     ./output/bin/ccf65beb-6bed-4ca4-98ef-9eb7887d3008 8089   # open http://localhost:8089/
 
+## Example: the graph
+
+`graph/` is another bleh store with the same stack: a dependency graph of all
+the blocks of a store, drawn with React Flow and laid out with dagre. Each
+block shows its languages, full title, and 10-character uuid and hashes; its
+description expands, and clicking its output hash opens the implementation in
+a pop-up dialog. The Haskell server reads everything from `bleh.db`, so it can
+show any store:
+
+    cd graph
+    bleh ts-compile && bleh hs-compile
+    ./output/bin/ce4d79f1-0963-43cf-aecf-e77382f75762 8090                  # this store
+    ./output/bin/ce4d79f1-0963-43cf-aecf-e77382f75762 8091 ../viewer/bleh.db # the viewer's
+
 ## CLI
 
     bleh refresh                         # assign uuids, rehash, sync db
