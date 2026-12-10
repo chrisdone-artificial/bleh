@@ -13,6 +13,11 @@
 -- imports may appear anywhere at top level). @it@ is exported unless the
 -- code exports it itself, and if @ts-type@ is given, @it@ is checked
 -- against it.
+--
+-- Polyglot (more than one @system-lang@): the code is a single
+-- expression, valid in every language, and becomes @it@: in Haskell
+-- @it :: \<hs-type\>; it = \<expr\>@, in TypeScript
+-- @export const it: \<ts-type\> = (\<expr\>);@.
 module Bleh.Codegen
   ( renderModule
   , moduleNameFor
@@ -38,9 +43,45 @@ moduleExt = \case
 -- | Render a module. Dependencies are given as (uuid, output hash); the
 -- output hash locates a TypeScript dependency's file.
 renderModule :: Lang -> Text -> [(Text, Text)] -> Block -> Text -> Text
-renderModule = \case
-  Haskell -> renderHaskell
-  TypeScript -> renderTypeScript
+renderModule lang modName deps block code =
+      if isPolyglot block
+        then renderExpression lang modName deps block code
+        else case lang of
+          Haskell -> renderHaskell modName deps block code
+          TypeScript -> renderTypeScript modName deps block code
+
+-- | A polyglot definition's module in one language.
+renderExpression :: Lang -> Text -> [(Text, Text)] -> Block -> Text -> Text
+renderExpression lang modName deps block code =
+  T.unlines $ case lang of
+    Haskell ->
+      map ("-- " <>) (T.lines (blockTitle block))
+        ++ map ("-- " <>) (T.lines (blockDesc block))
+        ++ ["module " <> modName <> " (it) where"]
+        ++ map (("import qualified " <>) . moduleNameFor . fst) deps
+        ++ [""]
+        ++ ["it :: " <> t | Just t <- [typeOf kType]]
+        ++ ["it ="]
+        ++ expr
+    TypeScript ->
+      map ("// " <>) (T.lines (blockTitle block))
+        ++ map ("// " <>) (T.lines (blockDesc block))
+        ++ tsImports deps
+        ++ [""]
+        ++ ["export const it" <> maybe "" (": " <>) (typeOf kTsType) <> " = ("]
+        ++ expr
+        ++ [");"]
+  where
+    expr = map ("  " <>) (T.lines (T.strip code))
+    typeOf k = case T.unwords . T.words <$> field k block of
+      Just t | not (T.null t) -> Just t
+      _ -> Nothing
+
+tsImports :: [(Text, Text)] -> [Text]
+tsImports deps =
+  [ "import * as " <> moduleNameFor u <> " from \"../" <> u <> "/" <> h <> ".ts\";"
+  | (u, h) <- deps
+  ]
 
 renderHaskell :: Text -> [(Text, Text)] -> Block -> Text -> Text
 renderHaskell modName deps block code =
@@ -78,9 +119,7 @@ renderTypeScript _modName deps block code =
   T.unlines $
     map ("// " <>) (T.lines (blockTitle block))
       ++ map ("// " <>) (T.lines (blockDesc block))
-      ++ [ "import * as " <> moduleNameFor u <> " from \"../" <> u <> "/" <> h <> ".ts\";"
-         | (u, h) <- deps
-         ]
+      ++ tsImports deps
       ++ [""]
       ++ T.lines (T.stripEnd code)
       ++ [""]

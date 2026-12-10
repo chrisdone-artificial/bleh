@@ -32,6 +32,7 @@ import Control.Exception (Exception, throwIO)
 import Control.Monad (unless, when)
 import Data.Aeson (Value, object, (.=))
 import qualified Data.Aeson as A
+import qualified Data.Aeson.Key as K
 import qualified Data.ByteString.Lazy as BL
 import Data.List (find)
 import Data.Maybe (isJust)
@@ -145,11 +146,23 @@ emptySpec :: DefSpec
 emptySpec = DefSpec Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing []
 
 -- | Apply a spec. The language is set first, so the type and properties
--- go to that language's keys.
+-- go to that language's keys. Several languages (a polyglot definition)
+-- are separated by commas or @+@; their types and properties have no
+-- single key, so they must be given as @hs-type@, @ts-type@,
+-- @hs-property-check@ and @ts-property-check@ (spec extra).
 applySpec :: DefSpec -> Block -> Either Text Block
 applySpec DefSpec {..} b0 = do
-  let b1 = maybe id (\l -> setField kLang (T.toLower (T.strip l))) specLang b0
-  lang <- blockLang b1
+  let b1 = maybe id (setFields kLang . splitLangs) specLang b0
+  langs <- blockLangs b1
+  -- For a single language; a polyglot spec with a type or properties is
+  -- rejected below.
+  let lang = case langs of
+        (l : _) -> l
+        [] -> Haskell
+  case (langs, specType, specProps) of
+    (_ : _ : _, Just _, _) -> Left "a polyglot definition has a type per language: give hs-type and ts-type as extra fields"
+    (_ : _ : _, _, Just _) -> Left "a polyglot definition has properties per language: give hs-property-check and ts-property-check as extra fields"
+    _ -> Right ()
   let steps =
         [maybe id (setField kTitle) specTitle]
           ++ [maybe id (setField kDesc) specDesc]
@@ -165,6 +178,8 @@ applySpec DefSpec {..} b0 = do
   where
     replaceAll k [] = deleteField k
     replaceAll k vs = setFields k vs
+    splitLangs =
+      filter (not . T.null) . map (T.toLower . T.strip) . T.split (`elem` [',', '+'])
 
 --------------------------------------------------------------------------------
 -- Operations
@@ -280,10 +295,10 @@ defSummaryJson d =
   object
     [ "uuid" .= defUuid d
     , "module" .= moduleNameFor (defUuid d)
-    , "language" .= langName (defLang d)
+    , "languages" .= map langName (defLangs d)
     , "title" .= blockTitle (defBlock d)
     , "description" .= blockDesc (defBlock d)
-    , "type" .= field (typeKey (defLang d)) (defBlock d)
+    , "type" .= typesJson d
     , "main" .= isMain (defBlock d)
     , "implemented" .= isJust (defCode d)
     , "output_hash" .= defOutputHash d
@@ -297,15 +312,17 @@ defToJson stale d =
   object
     [ "uuid" .= defUuid d
     , "module" .= moduleNameFor (defUuid d)
-    , "language" .= langName (defLang d)
+    , "languages" .= map langName (defLangs d)
     , "title" .= blockTitle b
     , "description" .= blockDesc b
-    , "type" .= field (typeKey (defLang d)) b
+    , "type" .= typesJson d
     , "main" .= isMain b
-    , "target" .= case (defLang d, isMain b) of
-        (TypeScript, True) -> Just (either (const "?") tsTargetName (blockTsTarget b))
+    , "target" .= case (defLangs d, isMain b) of
+        ([TypeScript], True) -> Just (either (const "?") tsTargetName (blockTsTarget b))
         _ -> Nothing
-    , "property_checks" .= fieldsOf (propKey (defLang d)) b
+    , "property_checks" .= case defLangs d of
+        [l] -> A.toJSON (fieldsOf (propKey l) b)
+        ls -> object [K.fromText (langName l) .= fieldsOf (propKey l) b | l <- ls]
     , "dependencies" .= defDeps d
     , "input_hash" .= defInputHash d
     , "output_hash" .= defOutputHash d
@@ -318,6 +335,13 @@ defToJson stale d =
     ]
   where
     b = defBlock d
+
+-- | The type of @it@: text for one language, by language for a polyglot
+-- definition.
+typesJson :: Def -> Value
+typesJson d = case defLangs d of
+  [l] -> A.toJSON (field (typeKey l) (defBlock d))
+  ls -> object [K.fromText (langName l) .= field (typeKey l) (defBlock d) | l <- ls]
 
 tsTargetName :: TsTarget -> Text
 tsTargetName = \case

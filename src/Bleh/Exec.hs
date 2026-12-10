@@ -74,14 +74,14 @@ select :: Lang -> [Def] -> Selection -> Either Text ([Def], [Text])
 select lang defs sel = case sel of
   Only ref -> do
     d <- findDef defs ref
-    unless (defLang d == lang) $
+    unless (lang `elem` defLangs d) $
       Left
         ( describe d
             <> " is a "
-            <> langName (defLang d)
+            <> T.intercalate "+" (map langName (defLangs d))
             <> " definition; use the "
-            <> prefix (defLang d)
-            <> "-* tools for it"
+            <> T.intercalate " or " [prefix l <> "-*" | l <- defLangs d]
+            <> " tools for it"
         )
     let cl = closure byUuid [defUuid d]
         missing = filter (isNothing . defCode) cl
@@ -89,7 +89,7 @@ select lang defs sel = case sel of
       Left ("not implemented: " <> T.intercalate ", " (map describe missing))
     pure (cl, [])
   Everything ->
-    let mine = filter ((== lang) . defLang) defs
+    let mine = filter ((lang `elem`) . defLangs) defs
         ready d = all (isJust . defCode) (closure byUuid [defUuid d])
         (ok, notOk) = (filter ready mine, filter (not . ready) mine)
      in Right (ok, ["skipped (it or a dependency is not implemented): " <> describe d | d <- notOk])
@@ -105,18 +105,18 @@ withSelection lang defs sel k = case select lang defs sel of
   Left e -> pure (failed e)
   Right (ds, notes) -> k ds notes
 
--- | Where a definition's generated module lives:
+-- | Where a definition's generated module in a language lives:
 -- @output/\<uuid\>/\<output-hash\>.\<ext\>@.
-modulePath :: Config -> Def -> Maybe FilePath
-modulePath cfg d =
-  (\oh -> cfgOutput cfg </> T.unpack (defUuid d) </> (T.unpack oh <> moduleExt (defLang d)))
+modulePath :: Config -> Lang -> Def -> Maybe FilePath
+modulePath cfg lang d =
+  (\oh -> cfgOutput cfg </> T.unpack (defUuid d) </> (T.unpack oh <> moduleExt lang))
     <$> defOutputHash d
 
--- | Write the generated module of each definition and return the file
--- paths.
-writeOutputs :: Config -> [Def] -> IO [FilePath]
-writeOutputs cfg defs = fmap concat . forM defs $ \d ->
-  case (defSource d, modulePath cfg d) of
+-- | Write the generated module in a language of each definition and
+-- return the file paths.
+writeOutputs :: Config -> Lang -> [Def] -> IO [FilePath]
+writeOutputs cfg lang defs = fmap concat . forM defs $ \d ->
+  case (defSource lang d, modulePath cfg lang d) of
     (Just src, Just path) -> do
       createDirectoryIfMissing True (cfgOutput cfg </> T.unpack (defUuid d))
       exists <- doesFileExist path

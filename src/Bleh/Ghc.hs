@@ -62,7 +62,7 @@ typeCheck cfg defs sel = withHaskell defs sel $ \ds notes ->
   if null ds
     then pure (report notes False "nothing to type check")
     else do
-      files <- writeOutputs cfg ds
+      files <- writeOutputs cfg Haskell ds
       (ok, out) <- runGhc cfg (ghcCommonFlags cfg ++ ["--make", "-fno-code"] ++ files)
       pure . report notes ok $
         if ok
@@ -74,7 +74,7 @@ compileDefs cfg defs sel = withHaskell defs sel $ \ds notes ->
   if null ds
     then pure (report notes False "nothing to compile")
     else do
-      files <- writeOutputs cfg ds
+      files <- writeOutputs cfg Haskell ds
       let mains = filter (isMain . defBlock) ds
           binDir = cfgOutput cfg </> "bin"
           outArgs = case mains of
@@ -115,7 +115,7 @@ propertyCheck cfg defs sel = withHaskell defs sel $ \ds notes -> do
   where
     checkOne byUuid d = do
       let cl = filter (not . isMain . defBlock) (closure byUuid [defUuid d])
-      files <- writeOutputs cfg cl
+      files <- writeOutputs cfg Haskell cl
       let dir = cfgOutput cfg </> "_props"
           src = dir </> (T.unpack (defUuid d) <> ".hs")
           exe = dir </> T.unpack (defUuid d)
@@ -188,7 +188,7 @@ runDef cfg defs ref inputs stdin secs =
               pure (Outcome ok out)
       | otherwise -> withHaskell defs (Only (defUuid d)) $ \ds _ -> do
           let cl = filter (not . isMain . defBlock) ds
-          files <- writeOutputs cfg cl
+          files <- writeOutputs cfg Haskell cl
           let dir = cfgOutput cfg </> "_run"
               src = dir </> (T.unpack (defUuid d) <> ".hs")
               exe = dir </> T.unpack (defUuid d)

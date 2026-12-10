@@ -121,7 +121,7 @@ tsTypeCheck cfg defs sel = withTs defs sel $ \ds notes ->
   if null ds
     then pure (report notes False "nothing to type check")
     else do
-      files <- writeOutputs cfg ds
+      files <- writeOutputs cfg TypeScript ds
       (ok, out) <- deno cfg 600 "check" [] files ""
       pure . report notes ok $
         if ok
@@ -143,7 +143,7 @@ tsPropertyCheck cfg defs sel = withTs defs sel $ \ds notes -> do
       skipped = ["no properties: " <> describe d | d <- targets, null (props d)]
   results <- forM withProps $ \d -> do
     let cl = depsOf defs d
-    _ <- writeOutputs cfg cl
+    _ <- writeOutputs cfg TypeScript cl
     src <- writeHarness cfg "_props" d (propHarness d cl (props d))
     (ok, out) <- deno cfg 600 "run" ("--check" : runPermissions) [src] ""
     pure (ok, "== " <> describe d <> "\n" <> out)
@@ -203,7 +203,7 @@ tsCompile cfg defs sel = withTs defs sel $ \ds notes ->
   if null ds
     then pure (report notes False "nothing to compile")
     else do
-      files <- writeOutputs cfg ds
+      files <- writeOutputs cfg TypeScript ds
       (ok, out) <- deno cfg 600 "check" [] files ""
       if not ok
         then pure (report notes False out)
@@ -302,7 +302,7 @@ tsRun cfg defs ref inputs stdin secs = withTs defs (Only ref) $ \ds _ ->
               pure (Outcome ok out)
             _ -> pure o
       | otherwise -> do
-          _ <- writeOutputs cfg ds
+          _ <- writeOutputs cfg TypeScript ds
           let it = moduleNameFor (defUuid d) <> ".it"
               call
                 | null inputs = it

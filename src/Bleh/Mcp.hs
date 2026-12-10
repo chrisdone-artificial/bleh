@@ -7,7 +7,7 @@ module Bleh.Mcp
   , callTool
   ) where
 
-import Bleh.Block (blockTitle)
+import Bleh.Block (blockTitle, langName)
 import Bleh.Deno
 import Bleh.Ghc
 import Bleh.Parse (renderBlock)
@@ -134,6 +134,13 @@ instructions =
     , "A main definition with target \"web\" (the default) has `it` as a React component with no props; ts-compile"
     , "bundles it into output/web/<uuid>/index.html. With target \"cli\", `it` is (args: string[]) => void | Promise<void>."
     , "Workflow: implement-definition -> ts-type-check -> ts-property-check -> ts-compile / ts-run."
+    , ""
+    , "Polyglot (language \"haskell,typescript\", i.e. several system-lang entries): the code is a single self-contained"
+    , "expression valid in every language, such as `4 * 1024` or a string literal; it may refer to other polyglot definitions"
+    , "as M_<uuid>.it. It becomes `it` in each language's module and is checked by each compiler (no translation)."
+    , "Give its types and properties per language as extra fields: hs-type, ts-type, hs-property-check, ts-property-check."
+    , "Definitions in any of its languages can depend on it, so it can share constants between a Haskell server and a"
+    , "TypeScript front end. A dependency must support every language of the definition using it."
     ]
 
 --------------------------------------------------------------------------------
@@ -206,7 +213,7 @@ tools =
         ( [("uuid", str "uuid or unique prefix of the definition") | not (null req)]
             ++ [ ("title", str "meta-title")
                , ("description", str "meta-desc")
-               , ("language", object ["type" .= ("string" :: Text), "enum" .= (["haskell", "typescript"] :: [Text]), "description" .= ("system-lang (default haskell)" :: Text)])
+               , ("language", str "system-lang: haskell (default), typescript, or several separated by commas for a polyglot definition, e.g. \"haskell,typescript\"")
                , ("type", str "the type of `it` (hs-type or ts-type, by language), e.g. \"Ord a => [a] -> [a]\" or \"<T>(xs: T[]) => T[]\"")
                , ("property_checks", arr "property checks (hs-property-check or ts-property-check, by language): functions taking `it` first, e.g. \"\\\\f xs -> length (f xs) == length xs\" or \"(f) => fc.property(fc.array(fc.integer()), (xs) => f(xs).length <= xs.length)\"")
                , ("main", object ["type" .= ("boolean" :: Text), "description" .= ("system-main: this definition is the program's main (Haskell: it :: IO (); TypeScript: see target)" :: Text)])
@@ -325,10 +332,11 @@ showDefinition d stale =
     , body
     ]
   where
-    body = case (defSource d, stale) of
-      (Just src, _) -> "## module\n\n" <> T.stripEnd src
-      (Nothing, Just old) -> "## not implemented; last implementation (stale)\n\n" <> T.stripEnd old
-      (Nothing, Nothing) -> "## not implemented"
+    body = case (defSources d, stale) of
+      (srcs@(_ : _), _) ->
+        T.intercalate "\n\n" ["## module (" <> langName l <> ")\n\n" <> T.stripEnd src | (l, src) <- srcs]
+      ([], Just old) -> "## not implemented; last implementation (stale)\n\n" <> T.stripEnd old
+      ([], Nothing) -> "## not implemented"
 
 textArgOf :: Object -> Text -> Maybe Text
 textArgOf args k = case KM.lookup (K.fromText k) args of

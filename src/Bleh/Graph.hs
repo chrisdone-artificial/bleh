@@ -4,6 +4,7 @@ module Bleh.Graph
   , refsIn
   , metadataDeps
   , Def (..)
+  , defSource
   , computeDefs
   ) where
 
@@ -46,22 +47,32 @@ data Def = Def
   , defUuid :: Text
   , defInputHash :: Text
   , defOutputHash :: Maybe Text
-  -- ^ sha256 of the generated module source, if implemented.
+  -- ^ sha256 of the generated module source, if implemented. (Polyglot:
+  -- of every language's source.)
   , defDeps :: [Text]
-  , defLang :: Lang
+  , defLangs :: [Lang]
+  -- ^ One language, or several for a polyglot definition.
   , defCode :: Maybe Text
   -- ^ The implementation matching the current input hash.
-  , defSource :: Maybe Text
-  -- ^ The full generated module source.
+  , defSources :: [(Lang, Text)]
+  -- ^ The full generated module source in each language (empty if not
+  -- implemented).
   }
   deriving (Show)
+
+-- | The generated module source in one language.
+defSource :: Lang -> Def -> Maybe Text
+defSource lang = lookup lang . defSources
 
 -- | Compute hashes for all blocks, in dependency order.
 --
 -- * input hash = sha256 over all metadata (except the hash fields) and the
 --   uuid + output hash of each dependency.
 -- * output hash = sha256 of the generated module source for the
---   implementation stored against (uuid, input hash), if any.
+--   implementation stored against (uuid, input hash), if any. A polyglot
+--   definition's covers its source in each language.
+-- * a dependency must support every language of the definitions that
+--   depend on it, and a polyglot definition can't be the system-main.
 --
 -- Every block must already have a uuid.
 computeDefs :: Map (Text, Text) Text -> [Block] -> Either Text [Def]
@@ -70,7 +81,7 @@ computeDefs impls blocks = do
   case [u | (u, n) <- Map.toList (Map.fromListWith (+) [(u, 1 :: Int) | u <- uuids]), n > 1] of
     [] -> pure ()
     dups -> Left ("duplicate system-uuid: " <> T.intercalate ", " dups)
-  langs <- traverse (\b -> either (\e -> Left (blockTitle b <> ": " <> e)) Right (blockLang b)) blocks
+  langs <- traverse (\b -> either (\e -> Left (blockTitle b <> ": " <> e)) Right (blockLangs b)) blocks
   let byUuid = Map.fromList (zip uuids blocks)
       langOf = Map.fromList (zip uuids langs)
       depsOf = Map.fromList [(u, metadataDeps b) | (u, b) <- zip uuids blocks]
@@ -83,22 +94,26 @@ computeDefs impls blocks = do
   case [ (u, d)
        | (u, ds) <- Map.toList depsOf
        , d <- ds
-       , langOf Map.! u /= langOf Map.! d
+       , not (all (`elem` langOf Map.! d) (langOf Map.! u))
        ] of
     [] -> pure ()
     bad ->
       Left $
-        "dependencies must be in the same language: "
+        "a dependency must support every language of the definition using it: "
           <> T.intercalate
             ", "
-            [ u <> " (" <> langName (langOf Map.! u) <> ") -> " <> d <> " (" <> langName (langOf Map.! d) <> ")"
+            [ u <> " (" <> names (langOf Map.! u) <> ") -> " <> d <> " (" <> names (langOf Map.! d) <> ")"
             | (u, d) <- bad
             ]
+  case [u | (u, b) <- zip uuids blocks, isMain b, length (langOf Map.! u) > 1] of
+    [] -> pure ()
+    bad -> Left ("a polyglot definition can't be the system-main: " <> T.intercalate ", " bad)
   let sccs = stronglyConnComp [(u, u, depsOf Map.! u) | u <- uuids]
   order <- traverse acyclic sccs
   let done = foldl (step byUuid langOf depsOf) Map.empty order
   pure [done Map.! u | u <- uuids]
   where
+    names = T.intercalate "+" . map langName
     needUuid b = maybe (Left ("block without system-uuid: " <> blockTitle b)) Right (blockUuid b)
     acyclic = \case
       AcyclicSCC u -> Right u
@@ -106,19 +121,24 @@ computeDefs impls blocks = do
 
     step byUuid langOf depsOf acc u =
       let b = byUuid Map.! u
-          lang = langOf Map.! u
+          langs = langOf Map.! u
           deps = sort (depsOf Map.! u)
           depOut d = fromMaybe "" (defOutputHash (acc Map.! d))
           ih = inputHash b [(d, depOut d) | d <- deps]
           code = Map.lookup (u, ih) impls
-          src = renderModule lang (moduleNameFor u) [(d, depOut d) | d <- deps] b <$> code
-          oh = sha256Hex <$> src
+          srcs = case code of
+            Nothing -> []
+            Just c -> [(l, renderModule l (moduleNameFor u) [(d, depOut d) | d <- deps] b c) | l <- langs]
+          oh = case srcs of
+            [] -> Nothing
+            [(_, src)] -> Just (sha256Hex src)
+            _ -> Just (sha256Hex (T.concat [langName l <> "\0" <> src <> "\0" | (l, src) <- srcs]))
           b' =
             normalise
               . setField kOutputHash (fromMaybe "" oh)
               . setField kInputHash ih
               $ b
-       in Map.insert u (Def b' u ih oh deps lang code src) acc
+       in Map.insert u (Def b' u ih oh deps langs code srcs) acc
 
 inputHash :: Block -> [(Text, Text)] -> Text
 inputHash (Block fs) deps =

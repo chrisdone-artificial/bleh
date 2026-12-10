@@ -82,10 +82,10 @@ main = do
           ]
       codeA = "function it<T>(xs: T[]): T[] { return [...new Set(xs)]; }"
   dsTs0 <- either (fail . T.unpack) pure (computeDefs Map.empty [tsA, tsB])
-  check "ts lang" (map defLang dsTs0 == [TypeScript, TypeScript])
+  check "ts lang" (map defLangs dsTs0 == [[TypeScript], [TypeScript]])
   let implsTs = Map.fromList [(("11111111-1111-4111-8111-111111111111", defInputHash (head dsTs0)), codeA)]
   dsTs1 <- either (fail . T.unpack) pure (computeDefs implsTs [tsA, tsB])
-  let srcA = maybe "" id (defSource (head dsTs1))
+  let srcA = maybe "" id (defSource TypeScript (head dsTs1))
   check "ts exports it" ("export { it };" `elem` T.lines srcA)
   check "ts type check line" (any ("const __bleh_it_type: <T>(xs: T[]) => T[] = it;" ==) (T.lines srcA))
   let srcB =
@@ -99,8 +99,33 @@ main = do
   check "ts own export kept" (not ("export { it };" `elem` T.lines srcB))
   check "ts items not it" ("export { it };" `elem` T.lines (renderModule TypeScript "M_x" [] tsB "const it = 1;\nexport const items = it;"))
   let mixed = [setField kLang "haskell" tsA, addField kDep "11111111-1111-4111-8111-111111111111" tsB]
-  check "cross-language dependency rejected" (either (T.isInfixOf "same language") (const False) (computeDefs Map.empty mixed))
+  check "cross-language dependency rejected" (either (T.isInfixOf "every language") (const False) (computeDefs Map.empty mixed))
   check "unknown language rejected" (either (T.isInfixOf "unknown system-lang") (const False) (computeDefs Map.empty [setField kLang "cobol" tsA]))
+  -- Polyglot
+  let poly =
+        Block
+          [ ("system-uuid", "33333333-3333-4333-8333-333333333333")
+          , ("system-lang", "haskell")
+          , ("system-lang", "typescript")
+          , ("meta-title", "limit")
+          , ("hs-type", "Int")
+          , ("ts-type", "number")
+          ]
+      useHs = Block [("system-uuid", "44444444-4444-4444-8444-444444444444"), ("system-lang", "haskell"), ("system-dep", "33333333-3333-4333-8333-333333333333")]
+      useTs = Block [("system-uuid", "55555555-5555-4555-8555-555555555555"), ("system-lang", "typescript"), ("system-dep", "33333333-3333-4333-8333-333333333333")]
+  check "polyglot langs" (blockLangs poly == Right [Haskell, TypeScript] && isPolyglot poly && not (isPolyglot tsA))
+  dsP0 <- either (fail . T.unpack) pure (computeDefs Map.empty [poly, useHs, useTs])
+  let implsP = Map.fromList [(("33333333-3333-4333-8333-333333333333", defInputHash (head dsP0)), "4 * 1024")]
+  dsP <- either (fail . T.unpack) pure (computeDefs implsP [poly, useHs, useTs])
+  let pd = head dsP
+  check "polyglot sources" (map fst (defSources pd) == [Haskell, TypeScript])
+  check "polyglot haskell" (maybe False (\t -> "it :: Int" `elem` T.lines t && "  4 * 1024" `elem` T.lines t) (defSource Haskell pd))
+  check "polyglot typescript" (maybe False (\t -> "export const it: number = (" `elem` T.lines t && "  4 * 1024" `elem` T.lines t) (defSource TypeScript pd))
+  check "polyglot output hash" (defOutputHash pd /= Nothing)
+  check "polyglot dependents see its hash" (all ((/= defInputHash (dsP0 !! 1)) . defInputHash) [dsP !! 1])
+  let hsOnly = setFields kLang ["haskell"] poly
+  check "single-lang dependency of a ts definition rejected" (either (T.isInfixOf "every language") (const False) (computeDefs Map.empty [hsOnly, useTs]))
+  check "polyglot main rejected" (either (T.isInfixOf "system-main") (const False) (computeDefs Map.empty [addField kMain "true" poly]))
   putStrLn "all tests passed"
   where
     check name ok = unless ok (putStrLn ("FAIL: " <> name) >> exitFailure)

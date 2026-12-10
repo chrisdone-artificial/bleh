@@ -26,7 +26,7 @@ start with `#` are comments.
 | `system-uuid`        | identity; filled in automatically if blank                      |
 | `system-input-hash`  | sha256 of all metadata + uuid/output hash of each dependency    |
 | `system-output-hash` | sha256 of the generated module source (blank = not implemented) |
-| `system-lang`        | `haskell` (default) or `typescript`                             |
+| `system-lang`        | `haskell` (default) or `typescript`; repeat it for a polyglot   |
 | `system-main`        | `true`: this definition is the program's `Main`                 |
 | `system-dep`         | explicit dependency uuid (added automatically from code refs)   |
 | `hs-type`            | type of `it`                                                    |
@@ -38,7 +38,8 @@ start with `#` are comments.
 
 Dependencies are explicit `system-dep` entries, plus any `M_<uuid>`
 reference in the metadata or the code. They form a Merkle DAG, and cycles are
-rejected, as are dependencies between definitions in different languages.
+rejected. A dependency must support every language of the definition that
+uses it.
 When metadata or a dependency's output hash changes, the input hash
 changes too, so the stored implementation no longer matches and the
 definition (and everything that depends on it) shows as unimplemented. To
@@ -87,13 +88,38 @@ Main definitions:
 TypeScript expressions, and prints the result; a React element is rendered to
 HTML. Code runs under deno with no permissions except reading `NODE_ENV`.
 
+## Polyglot definitions
+
+A block with several `system-lang` entries is polyglot. Its implementation is a
+single self-contained expression that must be valid in every one of its
+languages: literals, arithmetic, references to other polyglot definitions
+(`M_<uuid>.it` means the same in both). Nothing is translated: bleh wraps the
+expression for each language and each compiler checks it.
+
+    system-lang: haskell
+    system-lang: typescript
+    hs-type: Int
+    ts-type: number
+    hs-property-check: \n -> n > 0
+    ts-property-check: (n) => n > 0
+
+with the implementation `4 * 1024` becomes `it :: Int; it = 4 * 1024` in
+`<output-hash>.hs` and `export const it: number = (4 * 1024);` in
+`<output-hash>.ts`. Definitions in either language can depend on it, so one
+value is shared by a Haskell program and a TypeScript one. A polyglot
+definition can't be a `system-main`. With `add`, give the languages as
+`--lang haskell,typescript` and the per-language types and properties as
+`--field` (MCP: `extra`).
+
 ## Example: the viewer
 
 `viewer/` is a bleh store holding an app built from both languages: a viewer
 for its own `bleh.defs`. The Haskell server (warp, sqlite-simple) serves the
 page, the file, and each definition's implementation read from `bleh.db`. The
 React front end highlights the file; clicking an output hash shows that
-definition's code.
+definition's code. A polyglot definition, `preview limit` (`4 * 1024`), is
+shared by both: the server refuses to send an implementation longer than it,
+and the front end shows the limit and reports a refused preview.
 
 ![The bleh viewer showing viewer/bleh.defs](viewer/screenshot.png)
 

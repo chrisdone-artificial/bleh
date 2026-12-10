@@ -11,7 +11,8 @@ module Bleh.Block
     -- * Languages
   , Lang (..)
   , langName
-  , blockLang
+  , blockLangs
+  , isPolyglot
   , typeKey
   , propKey
   , TsTarget (..)
@@ -67,16 +68,24 @@ langName = \case
   Haskell -> "haskell"
   TypeScript -> "typescript"
 
--- | The block's @system-lang@ (default haskell). Unknown values are an
--- error.
-blockLang :: Block -> Either Text Lang
-blockLang b = case T.toLower . T.strip <$> field kLang b of
-  Nothing -> Right Haskell
-  Just "" -> Right Haskell
-  Just v
-    | v `elem` ["haskell", "hs"] -> Right Haskell
-    | v `elem` ["typescript", "ts"] -> Right TypeScript
-    | otherwise -> Left ("unknown system-lang: " <> v <> " (expected haskell or typescript)")
+-- | The block's languages: one per @system-lang@ entry, in order without
+-- repeats (default haskell). Unknown values are an error. A block with
+-- more than one language is /polyglot/: its implementation is a single
+-- expression that must be valid in every one of them.
+blockLangs :: Block -> Either Text [Lang]
+blockLangs b = do
+  langs <- traverse parseLang (filter (not . T.null) (map (T.toLower . T.strip) (fieldsOf kLang b)))
+  pure $ if null langs then [Haskell] else nubOrd langs
+  where
+    parseLang v
+      | v `elem` ["haskell", "hs"] = Right Haskell
+      | v `elem` ["typescript", "ts"] = Right TypeScript
+      | otherwise = Left ("unknown system-lang: " <> v <> " (expected haskell or typescript)")
+    nubOrd = foldr (\x acc -> x : filter (/= x) acc) []
+
+-- | Does the block have more than one language?
+isPolyglot :: Block -> Bool
+isPolyglot = either (const False) ((> 1) . length) . blockLangs
 
 -- | The key holding the type of @it@ for a language.
 typeKey :: Lang -> Text
