@@ -57,12 +57,12 @@ ts-property-check: (D) => renderToStaticMarkup(React.createElement(D, { title: "
 system-dep: d9ed708e-e733-450e-a541-9d6e8d75a23e
 system-dep: 4851fa24-e78b-4c84-bfb5-a51e2c7d836b
 ---
-system-input-hash: b097298dcca7e6c53a4dda353dc6765adc0f93bb0177ff434d7e185c1e69c53c
-system-output-hash: e8ed16e126d526b53eac3ce9441bd2c0136680edbc506b157a23c3e22db0f8f2
+system-input-hash: 0ec89b50a173c5ca54394c145be0f72e8bc5d16edddcd5b7865b5a419b901b01
+system-output-hash: dc1b020727ef9eb331cab90072e92caeaa4e6824f92d1ba956208aa8707fb94b
 system-uuid: 7a3c4999-0b5b-45f9-907a-9b13d7978a04
 system-lang: typescript
 meta-title: bleh graph (web)
-meta-desc: Web front end of the bleh graph: fetches /api/graph (served by the bleh graph (server)) and shows every block as a block node in a React Flow canvas, laid out with layout, with an arrow from each block to each of its dependencies, plus controls and a minimap. Clicking an output hash fetches /api/module/<output-hash> and shows it in the implementation dialog. Has a Reload button.
+meta-desc: Web front end of the bleh graph: fetches /api/graph (served by the bleh graph (server)) and shows every block as a block node in a React Flow canvas, laid out with layout, with an arrow from each block to each of its dependencies, plus controls and a minimap. Clicking an output hash fetches /api/module/<output-hash> and shows it in the implementation dialog. Has a Reload button. The header shows the name of the store's directory, from /api/store.
 ts-type: () => React.ReactElement
 ts-property-check: (App) => { const html = renderToStaticMarkup(React.createElement(App)); return html.includes("Loading the graph") && html.includes(".react-flow__node"); }
 system-main: true
@@ -110,18 +110,19 @@ hs-type: String -> Bool
 hs-property-check: \f -> forAll (vectorOf 64 (elements "0123456789abcdef")) f
 hs-property-check: \f s -> f s == (length s == 64 && all (`elem` "0123456789abcdef") s)
 ---
-system-input-hash: df5b31f668fcdf1d70787bb79e75d31b4e18cf7d118401d28d98389f4baa2256
-system-output-hash: b49caee306aab50a4125440b443ea5f7dada4614c6a010b75a1d2b2524c456b6
+system-input-hash: 45aa3ea8cf7b166313ba1adfd4e076f306fb534e86cfccbd2faf96e15e2088b6
+system-output-hash: 8efb81fcb39b1a7f25c269cf3ff13a44a2b3f57aa90ba3485a87560e46fbfd3c
 system-uuid: 5bc14f3a-d614-444a-9c69-4bad742b1d02
 system-lang: haskell
 meta-title: graph application
-meta-desc: WAI application of the bleh graph, given the paths of a bleh.db and the built front-end page. GET / serves the page; GET /api/graph returns every block (load graph); GET /api/module/<output-hash> returns {uuid, code} for the definition with that output hash (lookup implementation), 400 for a malformed hash and 404 if there is none. Other paths are 404, other methods 405.
+meta-desc: WAI application of the bleh graph, given the paths of a bleh.db and the built front-end page. GET / serves the page; GET /api/graph returns every block (load graph); GET /api/module/<output-hash> returns {uuid, code} for the definition with that output hash (lookup implementation), 400 for a malformed hash and 404 if there is none. Other paths are 404, other methods 405. GET /api/store returns {directory, path} of the database's directory (store directory).
 hs-type: FilePath -> FilePath -> Network.Wai.Application
 system-dep: 1e9d6206-4182-46f9-bb66-b0d7df37c479
 system-dep: 56ace7ea-7699-46dc-9690-2d2f7f619190
 system-dep: 9dee08ff-b9d1-4408-9310-f8399b097e18
+system-dep: 9f99ebbf-1eba-4b0d-be5f-891acff77188
 ---
-system-input-hash: 40b39dd780d68f75a6b8f20574222be8b03997fee65b51ba51406effff098029
+system-input-hash: a2da63045b0ed9ba461f8ff11e5eadf0fc66eb4f8687fabf533cebe8f8583010
 system-output-hash: 8a0cb2ab111e1b653b4498cd698d0df88730bb8d6fbd020bc4ad82c4fae37a4e
 system-uuid: ce4d79f1-0963-43cf-aecf-e77382f75762
 system-lang: haskell
@@ -129,3 +130,13 @@ meta-title: bleh graph (server)
 meta-desc: Main of the bleh graph: serves graph application with warp. Arguments, all optional: PORT (8090), path of the bleh.db whose blocks to show (bleh.db), path of the built bleh graph (web) page (output/web/7a3c4999-0b5b-45f9-907a-9b13d7978a04/index.html); relative paths are from the working directory.
 system-main: true
 system-dep: 5bc14f3a-d614-444a-9c69-4bad742b1d02
+---
+system-input-hash: e6a41ee89e430ea0300410a2bcdf242a65f54e63d1a6cc264204b727bf27bb57
+system-output-hash: 46390daaf9f96cc5a8cefa319c92232861cc521ad2ccf44e967dd0aa1e2a5601
+system-uuid: 9f99ebbf-1eba-4b0d-be5f-891acff77188
+system-lang: haskell
+meta-title: store directory
+meta-desc: Name and absolute path of the directory holding a file (such as a store's bleh.defs or bleh.db), after resolving relative paths and symlinks: the store whose contents a page shows.
+hs-type: FilePath -> IO (String, FilePath)
+hs-property-check: \f -> ioProperty (fmap (== ("tmp", "/tmp")) (f "/tmp/bleh.db"))
+hs-property-check: \f -> ioProperty (fmap (== ("/", "/")) (f "/bleh.db"))

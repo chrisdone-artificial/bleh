@@ -39,12 +39,12 @@ ts-property-check: (View) => { const html = renderToStaticMarkup(React.createEle
 system-dep: 040dbbbd-2d1a-4669-9939-3fa7da6e81a0
 system-dep: 35a3c366-50d3-4de1-8510-47157321bfa5
 ---
-system-input-hash: 2a82f05464527ebfde64f03e54941001ccc7e36312cb59b2d502c02a13ce0b6c
-system-output-hash: d85280d3c605348a4cfbd2f2fa3d78e389c82ba1e7c92d01c9d88a25aeeeb426
+system-input-hash: a68616d6898b967ce917ce7afbf649b34715f54105386bf410a3d8797ab23c71
+system-output-hash: 81065602d8f7cae866966dd5a34a6010fa9d3004ebe0da122097793dbde3d21e
 system-uuid: 6b91a40d-372c-469e-967c-b23b87192965
 system-lang: typescript
 meta-title: bleh viewer (web)
-meta-desc: Web front end of the bleh viewer: fetches /api/defs and shows it with defs view; implementations are loaded from /api/module/<output-hash>, served by the bleh viewer (server). Has a Reload button.
+meta-desc: Web front end of the bleh viewer: fetches /api/defs and shows it with defs view; implementations are loaded from /api/module/<output-hash>, served by the bleh viewer (server). Has a Reload button. The header shows the name of the store's directory, from /api/store.
 ts-type: () => React.ReactElement
 ts-property-check: (App) => renderToStaticMarkup(React.createElement(App)).includes("Loading bleh.defs")
 system-main: true
@@ -72,18 +72,19 @@ meta-title: lookup implementation
 meta-desc: Given the path of a bleh.db and an output hash, find the definition with that output hash and return its uuid and the implementation code stored for its current input hash, or Nothing.
 hs-type: FilePath -> String -> IO (Maybe (String, String))
 ---
-system-input-hash: bfd5aaff354234c960d89d4b1fe2d4b44122737af0e1c55dc678fa0e9fb2b6a0
-system-output-hash: 7450deaf4d9e7b8b97b1b491457fb7bbcdac62fadef61ebbfb82796c9013072f
+system-input-hash: 77ca3864e6f1fab5ddb89aeed55019d431dacf11ac07e90167d94814b5b2288c
+system-output-hash: cc921e9f0a6d281b428fae355e48a04f15ec7c3a4f677b9ff32bc6193254c3b8
 system-uuid: 8b7f7395-3059-454f-b170-ed45bcb85a91
 system-lang: haskell
 meta-title: viewer application
-meta-desc: WAI application of the bleh viewer, given the paths of bleh.defs, bleh.db and the built front-end page. GET / serves the page; GET /api/defs serves bleh.defs as text; GET /api/module/<output-hash> returns JSON for the definition with that output hash (from lookup implementation): {uuid, size, code}, or {uuid, size, limit} without the code if it is longer than the preview limit, 400 for a malformed hash and 404 if there is none. Other paths are 404, other methods 405.
+meta-desc: WAI application of the bleh viewer, given the paths of bleh.defs, bleh.db and the built front-end page. GET / serves the page; GET /api/defs serves bleh.defs as text; GET /api/module/<output-hash> returns JSON for the definition with that output hash (from lookup implementation): {uuid, size, code}, or {uuid, size, limit} without the code if it is longer than the preview limit, 400 for a malformed hash and 404 if there is none. Other paths are 404, other methods 405. GET /api/store returns {directory, path} of the definitions file's directory (store directory).
 hs-type: FilePath -> FilePath -> FilePath -> Network.Wai.Application
 system-dep: ff6697e2-d256-4311-8786-e704b255360a
 system-dep: 5f952e02-9756-441a-afda-4160a1ea9e26
 system-dep: e3594087-ccef-4b01-a00d-5aa0f4836e51
+system-dep: cc36d9dd-2e5c-491d-89db-5ae7fa089550
 ---
-system-input-hash: ba6a084977e58ec327ed01c6b58982ef0431c9c03aa8bd0ee0ac5f78fbdbebef
+system-input-hash: 9373660551a51b3dd64baebd77eebbeacd0d6cc1c18a349fc36dd9b3135dff48
 system-output-hash: 2d1136146ebd993cf90239e54ba49e4e452b2db1ea3a7290c8c745bd15a0dd16
 system-uuid: ccf65beb-6bed-4ca4-98ef-9eb7887d3008
 system-lang: haskell
@@ -103,3 +104,13 @@ hs-type: Int
 ts-type: number
 hs-property-check: \n -> n > 0 && n `mod` 1024 == 0
 ts-property-check: (n) => Number.isInteger(n) && n > 0 && n % 1024 === 0
+---
+system-input-hash: ed0747bc82d569609c729151eee46c2252b774510f4395bb097c5eb0d9a09907
+system-output-hash: ff325041f4de3c2d6052c54aed1d2cc5eaf9f4ca6caf5b91c13411bcabf6ea72
+system-uuid: cc36d9dd-2e5c-491d-89db-5ae7fa089550
+system-lang: haskell
+meta-title: store directory
+meta-desc: Name and absolute path of the directory holding a file (such as a store's bleh.defs or bleh.db), after resolving relative paths and symlinks: the store whose contents a page shows.
+hs-type: FilePath -> IO (String, FilePath)
+hs-property-check: \f -> ioProperty (fmap (== ("tmp", "/tmp")) (f "/tmp/bleh.db"))
+hs-property-check: \f -> ioProperty (fmap (== ("/", "/")) (f "/bleh.db"))

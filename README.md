@@ -135,7 +135,7 @@ the blocks of a store, drawn with React Flow and laid out with dagre. Each
 block shows its languages, full title, and 10-character uuid and hashes; its
 description expands, and clicking its output hash opens the implementation in
 a pop-up dialog. The Haskell server reads everything from `bleh.db`, so it can
-show any store:
+show any store. The header names the store's directory.
 
     cd graph
     bleh ts-compile && bleh hs-compile
