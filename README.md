@@ -137,6 +137,8 @@ description expands, and clicking its output hash opens the implementation in
 a pop-up dialog. The Haskell server reads everything from `bleh.db`, so it can
 show any store. The header names the store's directory.
 
+![The bleh graph showing graph/'s own dependency graph](graph/screenshot.png)
+
     cd graph
     bleh ts-compile && bleh hs-compile
     ./output/bin/ce4d79f1-0963-43cf-aecf-e77382f75762 8090                  # this store
