@@ -26,21 +26,21 @@ ts-property-check: (hl) => { const ks = hl("import Data.List -- c\nx = \"s\" + 1
 ts-property-check: (hl) => { const ks = hl("const x: Foo = \"a\" + 2; // c", "typescript").map((t): string => t.kind); return ["keyword", "type", "comment", "string", "number"].every((k) => ks.includes(k)); }
 ts-property-check: (hl) => hl("M" + "_02fdcce0_887d_43ed_84f0_0ceee8c00b85" + ".it", "haskell")[0].kind === "ref"
 ---
-system-input-hash: 30bbeae57f4a5d9ac700e0d4a9372f1b31fd0085ab2964a062ffe73dc3e34f62
-system-output-hash: 7b916377e83c910903d2d277a74167c2bfea08054e35ce9c6a9256a042ec8bd3
+system-input-hash: 906fdd160698baa50c5f957c06fb985b7bcf364dcbe9b6c7255c37e2b46ddbd1
+system-output-hash: 46b555bbd7109e1ec7ccb289c63a2fb998d5d857d6b7af0438182ee4557d2ead
 system-uuid: 95b4b81c-e68e-4cc2-b88d-908917e3eacd
 system-lang: typescript
 meta-title: defs view
-meta-desc: React component showing bleh.defs source with syntax highlighting (bleh.defs lexer) and line numbers. Each output hash is a button: clicking it loads that definition's implementation with loadCode and shows it, highlighted (code highlighter) in its block's system-lang, below the line; clicking again hides it.
-ts-type: (props: { source: string; loadCode: (outputHash: string) => Promise<{ uuid: string; code: string }> }) => React.ReactElement
+meta-desc: React component showing bleh.defs source with syntax highlighting (bleh.defs lexer) and line numbers. Each output hash is a button: clicking it loads that definition's implementation with loadCode and shows it, highlighted (code highlighter) in its block's system-lang, below the line; if the server refused it for being over its preview limit, it reports the size and the limit instead. Clicking again hides it.
+ts-type: (props: { source: string; loadCode: (outputHash: string) => Promise<{ uuid: string; size: number; code: string } | { uuid: string; size: number; limit: number }> }) => React.ReactElement
 ts-property-check: (View) => { const html = renderToStaticMarkup(React.createElement(View, { source: "---\nsystem-output-hash: abc123\nsystem-lang: typescript\nmeta-title: x", loadCode: () => Promise.reject(new Error("unused")) })); return html.includes("tok-output-hash") && html.includes(">abc123<") && html.includes("tok-key") && !html.includes("bleh-code\""); }
 ts-property-check: (View) => { const html = renderToStaticMarkup(React.createElement(View, { source: "a\nb\nc", loadCode: () => Promise.reject(new Error("unused")) })); return html.includes(">3<") && !html.includes(">4<"); }
 ts-property-check: (View) => { const html = renderToStaticMarkup(React.createElement(View, { source: "---\nsystem-lang: haskell\n---\nsystem-lang: typescript", loadCode: () => Promise.reject(new Error("unused")) })); return html.includes("tok-lang-haskell") && html.includes("tok-lang-typescript"); }
 system-dep: 040dbbbd-2d1a-4669-9939-3fa7da6e81a0
 system-dep: 35a3c366-50d3-4de1-8510-47157321bfa5
 ---
-system-input-hash: a65ddc546eca83d10c7a39ebd9ec734f7d0d310d11d78356b021daf806ed8d88
-system-output-hash: 244cce64b4e6613beaaa3e96a6916c84b2bc531201cd37fddf9310057c4ae942
+system-input-hash: 2a82f05464527ebfde64f03e54941001ccc7e36312cb59b2d502c02a13ce0b6c
+system-output-hash: d85280d3c605348a4cfbd2f2fa3d78e389c82ba1e7c92d01c9d88a25aeeeb426
 system-uuid: 6b91a40d-372c-469e-967c-b23b87192965
 system-lang: typescript
 meta-title: bleh viewer (web)
@@ -50,6 +50,7 @@ ts-property-check: (App) => renderToStaticMarkup(React.createElement(App)).inclu
 system-main: true
 ts-target: web
 system-dep: 95b4b81c-e68e-4cc2-b88d-908917e3eacd
+system-dep: e3594087-ccef-4b01-a00d-5aa0f4836e51
 ---
 system-input-hash: 0efa822f4bb4fa8735c1f909a23cec6fff4c95494ab657458000014a6e1e1263
 system-output-hash: 5062b582180ea58b2ab561efd05696784b9ff26b06a171035617594525845fcd
@@ -71,17 +72,18 @@ meta-title: lookup implementation
 meta-desc: Given the path of a bleh.db and an output hash, find the definition with that output hash and return its uuid and the implementation code stored for its current input hash, or Nothing.
 hs-type: FilePath -> String -> IO (Maybe (String, String))
 ---
-system-input-hash: ac7bbc134db6d7bbf52959ac01b8b07ed7ad6ea681355d5456c58cb2d679060f
-system-output-hash: de4699ff744124416526e63d7d3a0417051d5dcc835748a35433b45cd0ca87ca
+system-input-hash: bfd5aaff354234c960d89d4b1fe2d4b44122737af0e1c55dc678fa0e9fb2b6a0
+system-output-hash: 7450deaf4d9e7b8b97b1b491457fb7bbcdac62fadef61ebbfb82796c9013072f
 system-uuid: 8b7f7395-3059-454f-b170-ed45bcb85a91
 system-lang: haskell
 meta-title: viewer application
-meta-desc: WAI application of the bleh viewer, given the paths of bleh.defs, bleh.db and the built front-end page. GET / serves the page; GET /api/defs serves bleh.defs as text; GET /api/module/<output-hash> returns {uuid, code} as JSON for the definition with that output hash (from lookup implementation), 400 for a malformed hash and 404 if there is none. Other paths are 404, other methods 405.
+meta-desc: WAI application of the bleh viewer, given the paths of bleh.defs, bleh.db and the built front-end page. GET / serves the page; GET /api/defs serves bleh.defs as text; GET /api/module/<output-hash> returns JSON for the definition with that output hash (from lookup implementation): {uuid, size, code}, or {uuid, size, limit} without the code if it is longer than the preview limit, 400 for a malformed hash and 404 if there is none. Other paths are 404, other methods 405.
 hs-type: FilePath -> FilePath -> FilePath -> Network.Wai.Application
 system-dep: ff6697e2-d256-4311-8786-e704b255360a
 system-dep: 5f952e02-9756-441a-afda-4160a1ea9e26
+system-dep: e3594087-ccef-4b01-a00d-5aa0f4836e51
 ---
-system-input-hash: 63c6e757515fadfdbe74f71ef8ec02ea881e49c2a1093d205057e161bfb2814d
+system-input-hash: ba6a084977e58ec327ed01c6b58982ef0431c9c03aa8bd0ee0ac5f78fbdbebef
 system-output-hash: 2d1136146ebd993cf90239e54ba49e4e452b2db1ea3a7290c8c745bd15a0dd16
 system-uuid: ccf65beb-6bed-4ca4-98ef-9eb7887d3008
 system-lang: haskell
@@ -89,3 +91,15 @@ meta-title: bleh viewer (server)
 meta-desc: Main of the bleh viewer: serves viewer application with warp. Arguments, all optional: PORT (8080), path of bleh.defs, path of bleh.db, path of the built bleh viewer (web) page (output/web/6b91a40d-372c-469e-967c-b23b87192965/index.html); relative paths are from the working directory.
 system-main: true
 system-dep: 8b7f7395-3059-454f-b170-ed45bcb85a91
+---
+system-input-hash: 19a806eb3c67f6fcc58d03c9c3a86027b86095fae56bd4f1c28725194b100314
+system-output-hash: b0c8733cdab9a49c1d5313ac85e51ae806c57e03c210f7539b6df298d18190e1
+system-uuid: e3594087-ccef-4b01-a00d-5aa0f4836e51
+system-lang: haskell
+system-lang: typescript
+meta-title: preview limit
+meta-desc: Largest implementation, in characters, that the bleh viewer shows when an output hash is clicked. Polyglot: the same expression is the Haskell server's limit (which it enforces) and the TypeScript front end's (which it reports).
+hs-type: Int
+ts-type: number
+hs-property-check: \n -> n > 0 && n `mod` 1024 == 0
+ts-property-check: (n) => Number.isInteger(n) && n > 0 && n % 1024 === 0
