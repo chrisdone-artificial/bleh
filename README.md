@@ -46,6 +46,31 @@ definition (and everything that depends on it) shows as unimplemented. To
 re-approve, implement it again; with no code given, the last implementation is
 re-used.
 
+## Checked implementations
+
+An implementation is only stored if it passes its checks. In each of the
+definition's languages, `implement` type checks it with its dependencies, then
+runs its property checks (if it has any). If any check fails, the
+implementation is rejected and nothing changes: no output hash is assigned, a
+previous implementation stays in place, and the error carries the compiler or
+property output. The dependencies must already be implemented, so a definition
+can't be implemented on top of a dirty one. Re-approving (no code) runs the
+checks again.
+
+Each definition should be small: one function or value with a narrow job, so
+its checks finish in seconds. Running a definition's property checks is
+limited to `--check-timeout` seconds (default 30); building the harness and
+type checking are not, so a heavy dependency or deno's first package download
+doesn't count. Checks that take longer fail, in `implement` and in
+`hs-property-check`/`ts-property-check` alike, with a message to make the
+properties cheaper or split the definition. `implement` reports how long each
+check took.
+
+When an accepted implementation changes a definition's output hash, all of its
+dependents, direct and transitive, lose their output hashes in `bleh.defs`.
+They are now dirty. `implement` lists them (MCP: `dirty_dependents`) so they
+can be re-implemented or re-approved, dependencies first.
+
 ## Generated code
 
 Each definition becomes `output/<uuid>/<output-hash>.hs`, containing
@@ -148,7 +173,7 @@ show any store. The header names the store's directory.
 
     bleh refresh                         # assign uuids, rehash, sync db
     bleh add -t TITLE -d DESC [--lang typescript] --type T -p PROP [--main] [--target web|cli] [--dep UUID] [--field k=v]
-    bleh implement UUID [FILE]           # code from FILE or stdin
+    bleh implement UUID [FILE]           # code from FILE or stdin; checked before it is stored
     bleh search PATTERN | show UUID
     bleh hs-type-check [UUID]
     bleh hs-property-check [UUID]
@@ -160,7 +185,7 @@ show any store. The header names the store's directory.
     bleh ts-run UUID [INPUT...]
     bleh mcp                             # MCP server on stdio
 
-Global options: `--file bleh.defs --db bleh.db --output output --ghc PATH --deno PATH`.
+Global options: `--file bleh.defs --db bleh.db --output output --ghc PATH --deno PATH --check-timeout 30`.
 `BLEH_GHC` and `BLEH_DENO` also set them. Uuids can be given as unique prefixes.
 
 ## MCP

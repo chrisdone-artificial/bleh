@@ -8,6 +8,7 @@ module Bleh.Mcp
   ) where
 
 import Bleh.Block (blockTitle, langName)
+import Bleh.Check (checkImplementation)
 import Bleh.Deno
 import Bleh.Ghc
 import Bleh.Parse (renderBlock)
@@ -70,7 +71,7 @@ serveMcp cfg = do
             [ "protocolVersion" .= fromMaybe (String "2025-06-18") (KM.lookup "protocolVersion" ps)
             , "capabilities" .= object ["tools" .= object []]
             , "serverInfo" .= object ["name" .= ("bleh" :: Text), "version" .= ("0.1.0" :: Text)]
-            , "instructions" .= instructions
+            , "instructions" .= instructions cfg
             ]
       "ping" -> pure (result rid (object []))
       "tools/list" -> pure (result rid (object ["tools" .= tools]))
@@ -108,8 +109,8 @@ truncateText t
   where
     limit = 40000
 
-instructions :: Text
-instructions =
+instructions :: Config -> Text
+instructions cfg =
   T.unlines
     [ "bleh stores Haskell and TypeScript definitions as metadata only (title, description, type, property checks)."
     , "You implement definitions on demand with implement-definition; code is stored in SQLite keyed by the definition's input hash."
@@ -117,7 +118,16 @@ instructions =
     , "and must define `it`. Code refers to other definitions as M_<uuid>.it; referenced definitions are added as dependencies"
     , "automatically, and must be in the same language. When a definition's metadata or a dependency's implementation"
     , "changes, its input hash changes and it must be re-implemented (or re-approved by calling implement-definition without code)."
+    , "implement-definition type checks the code and runs its property checks (in each of its languages) before storing it;"
+    , "if any check fails the code is rejected and nothing changes, and the error carries the compiler/property output."
+    , "Its dependencies must already be implemented. An accepted implementation with a new output hash makes every dependent"
+    , "dirty (no output hash): they are listed in dirty_dependents and must be re-implemented or re-approved in turn."
     , "Use show-definition to read a definition and its generated module as plain text."
+    , ""
+    , "Keep each definition small: one function or value with a narrow job, so its type check and property checks"
+    , "finish in seconds. Running property checks is limited to " <> T.pack (show (cfgCheckTimeout cfg)) <> "s; slower ones fail and the implementation is"
+    , "rejected. If a definition grows, or its properties need big inputs or a long time, split it into smaller definitions"
+    , "and compose them. The checks report says how long each step took: watch for definitions getting slow."
     , ""
     , "Haskell (the default language): the signature of `it` is generated from the type unless you write `it :: ...`;"
     , "code may include `import` lines and LANGUAGE pragmas. Properties are QuickCheck: functions taking `it` first."
@@ -148,13 +158,13 @@ instructions =
 
 tools :: [Value]
 tools =
-  [ tool "add-definition" "Add a new definition (metadata only). Returns the definition with its new uuid." $
+  [ tool "add-definition" "Add a new definition (metadata only). Returns the definition with its new uuid. Keep it small: one function or value with a narrow job, whose properties check quickly; split larger behaviour into several definitions." $
       specProps []
   , tool "update-definition" "Update a definition's metadata. Only the given fields change; property_checks and dependencies replace the existing lists." $
       specProps ["uuid"]
   , tool
       "implement-definition"
-      "Store the Haskell implementation of a definition (module body defining `it`). Omit code to re-approve the most recent implementation after the definition's inputs changed."
+      "Store the implementation of a definition (module body defining `it`; a polyglot definition's is one expression). It is type checked and property checked first, in each of its languages, and rejected (nothing stored) if any check fails, including property checks that run longer than the time limit (split the definition or make its properties cheaper). Omit code to re-approve (and re-check) the most recent implementation after the definition's inputs changed. The result lists the checks' output and dirty_dependents: definitions that lost their output hash because of this one."
       $ schema
         [ ("uuid", str "uuid (or unique prefix) of the definition")
         , ("code", str "module body: optional imports, then a definition of `it` and any helpers")
@@ -264,8 +274,15 @@ dispatch cfg name args = case name of
     full d
   "implement-definition" -> do
     u <- required "uuid"
-    d <- implementDefinition cfg u (textArg "code")
-    full d
+    Implemented {..} <- implementDefinition cfg (checkImplementation cfg) u (textArg "code")
+    stale <- latestImplementation cfg (defUuid implDef)
+    let extra =
+          [ ("checks", String implReport)
+          , ("dirty_dependents", A.toJSON (map defSummaryJson implDirty))
+          ]
+    pure $ case defToJson stale implDef of
+      Object o -> (True, pretty (Object (foldr (\(k, v) -> KM.insert k v) o extra)))
+      v -> (True, pretty v)
   "search" -> do
     defs <- refresh cfg
     let found = searchDefs defs (fromMaybe "" (textArg "pattern"))

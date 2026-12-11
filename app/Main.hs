@@ -1,12 +1,14 @@
 module Main (main) where
 
 import Bleh.Block (blockTitle)
+import Bleh.Check (checkImplementation)
 import Bleh.Deno
 import Bleh.Ghc
 import Bleh.Mcp (serveMcp)
 import Bleh.Parse (renderBlock)
 import Bleh.Store
 import Control.Exception (catch)
+import Control.Monad (unless)
 import qualified Data.Text as T
 import qualified Data.Text.IO as T
 import Options.Applicative
@@ -47,6 +49,7 @@ opts defGhc defDeno = (,) <$> config <*> commands
         <*> strOption (long "output" <> short 'o' <> metavar "DIR" <> value "output" <> showDefault <> help "output directory")
         <*> strOption (long "ghc" <> metavar "PATH" <> value defGhc <> showDefault <> help "ghc executable (env: BLEH_GHC)")
         <*> strOption (long "deno" <> metavar "PATH" <> value defDeno <> showDefault <> help "deno executable (env: BLEH_DENO)")
+        <*> option auto (long "check-timeout" <> metavar "SECONDS" <> value 30 <> showDefault <> help "how long a definition's property checks may run (not counting building them); slower checks fail")
     commands =
       hsubparser $
         cmd "refresh" "Assign missing uuids, recompute hashes, rewrite the file and sync the db" (pure Refresh)
@@ -92,7 +95,13 @@ run cfg = \case
   Add s -> addDefinition cfg s >>= printDef
   Implement u mpath -> do
     code <- maybe T.getContents T.readFile mpath
-    implementDefinition cfg (T.pack u) (Just code) >>= printDef
+    Implemented {..} <- implementDefinition cfg (checkImplementation cfg) (T.pack u) (Just code)
+    printDef implDef
+    T.putStrLn "--- checks"
+    T.putStrLn implReport
+    unless (null implDirty) $ do
+      T.putStrLn "--- dirty (dependents that lost their output hash; re-implement or re-approve them)"
+      mapM_ (\d -> T.putStrLn (defUuid d <> "  " <> title d)) implDirty
   Search pat -> do
     defs <- refresh cfg
     mapM_ (\d -> T.putStrLn (defUuid d <> "  " <> status d <> "  " <> title d)) (searchDefs defs (T.pack pat))

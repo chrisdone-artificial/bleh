@@ -27,6 +27,7 @@ library
     Bleh.Exec
     Bleh.Ghc
     Bleh.Deno
+    Bleh.Check
     Bleh.Mcp
   build-depends:
       base >=4.14 && <5

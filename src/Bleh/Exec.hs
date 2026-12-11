@@ -12,6 +12,8 @@ module Bleh.Exec
   , modulePath
   , runProcess
   , runProcessEnv
+  , runProcessTimed
+  , propertyTimeout
   ) where
 
 import Bleh.Block
@@ -131,19 +133,33 @@ runProcess = runProcessEnv []
 
 -- | 'runProcess' with extra environment variables.
 runProcessEnv :: [(String, String)] -> Int -> FilePath -> [String] -> String -> IO (Bool, Text)
-runProcessEnv extraEnv secs exe args stdin = do
+runProcessEnv extraEnv secs exe args stdin =
+  maybe (False, "timed out after " <> T.pack (show secs) <> "s") id
+    <$> runProcessTimed extraEnv secs exe args stdin
+
+-- | 'runProcessEnv', but a time-out is 'Nothing'.
+runProcessTimed :: [(String, String)] -> Int -> FilePath -> [String] -> String -> IO (Maybe (Bool, Text))
+runProcessTimed extraEnv secs exe args stdin = do
   env' <-
     if null extraEnv
       then pure Nothing
       else Just . (extraEnv ++) . filter ((`notElem` map fst extraEnv) . fst) <$> getEnvironment
   r <- try (timeout (secs * 1000000) (readCreateProcessWithExitCode ((proc exe args) {env = env'}) stdin))
   pure $ case r of
-    Left (e :: SomeException) -> (False, "failed to run " <> T.pack exe <> ": " <> T.pack (show e))
-    Right Nothing -> (False, "timed out after " <> T.pack (show secs) <> "s")
+    Left (e :: SomeException) -> Just (False, "failed to run " <> T.pack exe <> ": " <> T.pack (show e))
+    Right Nothing -> Nothing
     Right (Just (code, out, err)) ->
-      ( code == ExitSuccess
+      Just ( code == ExitSuccess
       , T.strip (T.pack out <> (if null err then "" else "\n" <> T.pack err))
           <> case code of
             ExitSuccess -> ""
             ExitFailure n -> "\n(exit code " <> T.pack (show n) <> ")"
       )
+
+-- | Why a property check that ran out of time failed.
+propertyTimeout :: Config -> Text
+propertyTimeout cfg =
+  "FAILED: the property checks took longer than "
+    <> T.pack (show (cfgCheckTimeout cfg))
+    <> "s (the limit, --check-timeout). Definitions should be small enough that their checks finish quickly: "
+    <> "make the properties cheaper (smaller generated inputs, less work per case), or split the definition into smaller ones."

@@ -68,9 +68,15 @@ writeDenoConfig cfg = do
 
 -- | Run a deno subcommand with bleh's config and lock file.
 deno :: Config -> Int -> String -> [String] -> [String] -> String -> IO (Bool, Text)
-deno cfg secs sub flags args stdin = do
+deno cfg secs sub flags args stdin =
+  maybe (False, "timed out after " <> T.pack (show secs) <> "s") id
+    <$> denoTimed cfg secs sub flags args stdin
+
+-- | 'deno', but a time-out is 'Nothing'.
+denoTimed :: Config -> Int -> String -> [String] -> [String] -> String -> IO (Maybe (Bool, Text))
+denoTimed cfg secs sub flags args stdin = do
   conf <- writeDenoConfig cfg
-  runProcessEnv
+  runProcessTimed
     [("NO_COLOR", "1"), ("DENO_NO_PROMPT", "1"), ("DENO_NO_UPDATE_CHECK", "1")]
     secs
     (cfgDeno cfg)
@@ -145,8 +151,16 @@ tsPropertyCheck cfg defs sel = withTs defs sel $ \ds notes -> do
     let cl = depsOf defs d
     _ <- writeOutputs cfg TypeScript cl
     src <- writeHarness cfg "_props" d (propHarness d cl (props d))
-    (ok, out) <- deno cfg 600 "run" ("--check" : runPermissions) [src] ""
-    pure (ok, "== " <> describe d <> "\n" <> out)
+    -- Check (and fetch packages) first, without the time limit; only
+    -- running the properties is limited.
+    (cok, cout) <- deno cfg 600 "check" [] [src] ""
+    if not cok
+      then pure (False, "== " <> describe d <> "\nproperty harness failed to type check:\n" <> cout)
+      else do
+        r <- denoTimed cfg (cfgCheckTimeout cfg) "run" runPermissions [src] ""
+        pure $ case r of
+          Just (ok, out) -> (ok, "== " <> describe d <> "\n" <> out)
+          Nothing -> (False, "== " <> describe d <> "\n" <> propertyTimeout cfg)
   let ok = all fst results && not (null withProps)
   pure . report (notes ++ skipped) ok $
     if null withProps

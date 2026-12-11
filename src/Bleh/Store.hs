@@ -12,6 +12,8 @@ module Bleh.Store
   , addDefinition
   , updateDefinition
   , implementDefinition
+  , Checker
+  , Implemented (..)
   , findDef
   , findByHash
   , searchDefs
@@ -35,7 +37,8 @@ import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as K
 import qualified Data.ByteString.Lazy as BL
 import Data.List (find)
-import Data.Maybe (isJust)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -56,6 +59,10 @@ data Config = Config
   -- ^ The ghc executable to use.
   , cfgDeno :: FilePath
   -- ^ The deno executable to use (TypeScript definitions).
+  , cfgCheckTimeout :: Int
+  -- ^ Seconds a definition's property checks may run (not counting
+  -- building them). Definitions are meant to be small, so their checks
+  -- are quick; slower ones are failures.
   }
   deriving (Show)
 
@@ -206,37 +213,104 @@ updateDefinition cfg ref spec = Db.withDb (cfgDb cfg) $ \conn -> do
     pure (bs', u)
   either throwBleh pure (findDef defs u)
 
--- | Store an implementation for a definition. Any modules referenced by
--- the code that are not yet dependencies are added as @system-dep@
--- entries first (which changes the input hash), then the code is stored
--- against the resulting input hash.
+-- | Checks an implementation must pass before it is stored: given the
+-- definitions as they would be with it (so the candidate has an output
+-- hash and generated modules), and the candidate, return success and a
+-- report.
+type Checker = [Def] -> Def -> IO (Bool, Text)
+
+-- | The result of storing an implementation.
+data Implemented = Implemented
+  { implDef :: Def
+  , implReport :: Text
+  -- ^ What the checks said.
+  , implDirty :: [Def]
+  -- ^ Definitions that had an output hash before and lost it: the
+  -- dependents of this one, which must be re-implemented or re-approved.
+  }
+
+-- | Store an implementation for a definition, if it passes the checks.
+-- Any modules referenced by the code that are not yet dependencies are
+-- added as @system-dep@ entries (which changes the input hash), then the
+-- code is checked against the resulting definitions and stored against
+-- the resulting input hash.
+--
+-- If the checks fail nothing changes: the file, the db and every output
+-- hash stay as they were, and the error carries the checks' report.
 --
 -- If no code is given, the most recent implementation is re-used: this
 -- re-approves an implementation that went stale because its metadata or
--- a dependency changed.
-implementDefinition :: Config -> Text -> Maybe Text -> IO Def
-implementDefinition cfg ref mcode = Db.withDb (cfgDb cfg) $ \conn -> do
-  (defs, (u, code)) <- modifyWith cfg conn $ \bs -> do
-    u <- either throwBleh pure (resolveUuid bs ref)
-    code <- case mcode of
-      Just c -> pure c
-      Nothing ->
-        Db.latestImpl conn u
-          >>= maybe (throwBleh ("no previous implementation of " <> u)) (pure . snd)
-    when (T.null (T.strip code)) $ throwBleh "empty implementation"
-    let known = [x | Just x <- map blockUuid bs]
-        refs = filter (/= u) (refsIn code)
-        unknown = filter (`notElem` known) refs
-    unless (null unknown) $
-      throwBleh ("code references unknown definitions: " <> T.intercalate ", " unknown)
-    let addDeps b =
-          let missing = filter (`notElem` metadataDeps b) refs
-           in foldl (flip (addField kDep)) b missing
-    pure (map (\b -> if blockUuid b == Just u then addDeps b else b) bs, (u, code))
-  def <- either throwBleh pure (findDef defs u)
-  Db.insertImpl conn u (defInputHash def) code
-  (defs', ()) <- modifyWith cfg conn (pure . (,()))
-  either throwBleh pure (findDef defs' u)
+-- a dependency changed (and checks it again).
+--
+-- A new output hash changes the input hash of every dependent, so they
+-- lose their output hashes (they are reported in 'implDirty').
+implementDefinition :: Config -> Checker -> Text -> Maybe Text -> IO Implemented
+implementDefinition cfg checker ref mcode = do
+  -- 1. Work out the candidate, without changing anything but uuids and
+  -- hashes (as every operation does).
+  (before, u, code, ih, candidate) <- Db.withDb (cfgDb cfg) $ \conn -> do
+    (before, (u, code)) <- modifyWith cfg conn $ \bs -> do
+      u <- either throwBleh pure (resolveUuid bs ref)
+      code <- case mcode of
+        Just c -> pure c
+        Nothing ->
+          Db.latestImpl conn u
+            >>= maybe (throwBleh ("no previous implementation of " <> u)) (pure . snd)
+      when (T.null (T.strip code)) $ throwBleh "empty implementation"
+      pure (bs, (u, code))
+    impls <- Db.loadImpls conn
+    blocks <- either throwBleh pure (addCodeDeps u code (map defBlock before))
+    ih <- inputHashOf impls blocks u
+    candidate <- either throwBleh pure (computeDefs (Map.insert (u, ih) code impls) blocks)
+    pure (before, u, code, ih, candidate)
+  -- 2. Check it, outside any transaction (checks can take minutes).
+  d <- either throwBleh pure (findDef candidate u)
+  (ok, out) <- checker candidate d
+  unless ok $
+    throwBleh $
+      "implementation of "
+        <> u
+        <> " rejected: it did not pass its checks, so nothing was stored"
+        <> (if isJust (lookupOutput before u) then " (the previous implementation is kept)" else "")
+        <> ".\n\n"
+        <> out
+  -- 3. Store it, provided nothing it depends on changed meanwhile.
+  after <- Db.withDb (cfgDb cfg) $ \conn -> fmap fst . modifyWith cfg conn $ \bs0 -> do
+    bs <- either throwBleh pure . addCodeDeps u code =<< mapM ensureUuid bs0
+    impls <- Db.loadImpls conn
+    ih' <- inputHashOf impls bs u
+    when (ih' /= ih) $
+      throwBleh ("the definitions changed while " <> u <> " was being checked; nothing was stored, try again")
+    Db.insertImpl conn u ih code
+    pure (bs, ())
+  d' <- either throwBleh pure (findDef after u)
+  let dirty =
+        [ x
+        | x <- after
+        , defUuid x /= u
+        , isNothing (defOutputHash x)
+        , isJust (lookupOutput before (defUuid x))
+        ]
+  pure (Implemented d' out dirty)
+  where
+    lookupOutput defs x = defOutputHash =<< find ((== x) . defUuid) defs
+    inputHashOf impls bs x = do
+      defs <- either throwBleh pure (computeDefs impls bs)
+      either throwBleh (pure . defInputHash) (findDef defs x)
+
+-- | Add the definitions the code refers to as dependencies of u. They must
+-- exist.
+addCodeDeps :: Text -> Text -> [Block] -> Either Text [Block]
+addCodeDeps u code bs = do
+  let known = [x | Just x <- map blockUuid bs]
+      refs = filter (/= u) (refsIn code)
+      unknown = filter (`notElem` known) refs
+  unless (null unknown) $
+    Left ("code references unknown definitions: " <> T.intercalate ", " unknown)
+  let addDeps b =
+        let missing = filter (`notElem` metadataDeps b) refs
+         in foldl (flip (addField kDep)) b missing
+  pure (map (\b -> if blockUuid b == Just u then addDeps b else b) bs)
 
 latestImplementation :: Config -> Text -> IO (Maybe (Text, Text))
 latestImplementation cfg u = Db.withDb (cfgDb cfg) $ \conn -> Db.latestImpl conn u

@@ -125,8 +125,10 @@ propertyCheck cfg defs sel = withHaskell defs sel $ \ds notes -> do
       if not cok
         then pure (False, "== " <> describe d <> "\nproperty harness failed to compile:\n" <> cout)
         else do
-          (rok, rout) <- runProcess 120 exe [] ""
-          pure (rok, "== " <> describe d <> "\n" <> rout)
+          r <- runProcessTimed [] (cfgCheckTimeout cfg) exe [] ""
+          pure $ case r of
+            Just (rok, rout) -> (rok, "== " <> describe d <> "\n" <> rout)
+            Nothing -> (False, "== " <> describe d <> "\n" <> propertyTimeout cfg)
 
 propHarness :: Def -> Text
 propHarness d =
