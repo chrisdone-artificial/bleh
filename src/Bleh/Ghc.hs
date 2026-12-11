@@ -41,11 +41,12 @@ ghcCommonFlags cfg =
   , "-"
   , "-outputdir"
   , cfgOutput cfg </> "_build"
-  , "-v0"
   ]
+    ++ (if cfgVerbose cfg then ["-ddump-timings"] else ["-v0"])
 
 runGhc :: Config -> [String] -> IO (Bool, Text)
-runGhc cfg args = runProcess 600 (cfgGhc cfg) args ""
+runGhc cfg args =
+  maybe (False, "timed out after 600s") id <$> runCompiler cfg [] 600 (cfgGhc cfg) args ""
 
 -- | Select Haskell definitions; at most one may be the system-main.
 withHaskell :: [Def] -> Selection -> ([Def] -> [Text] -> IO Outcome) -> IO Outcome
@@ -88,7 +89,7 @@ compileDefs cfg defs sel = withHaskell defs sel $ \ds notes ->
             T.unlines $
               ["compiled: " <> T.intercalate ", " (map describe ds)]
                 ++ ["executable: " <> T.pack (binDir </> T.unpack (defUuid m)) | m <- mains]
-                ++ [out | not (T.null out)]
+                ++ [out | not (T.null out), not (cfgVerbose cfg)] -- already echoed
           else out
 
 -- | Compile and run a QuickCheck harness per definition. Each

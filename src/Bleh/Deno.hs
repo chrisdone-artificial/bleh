@@ -76,11 +76,12 @@ deno cfg secs sub flags args stdin =
 denoTimed :: Config -> Int -> String -> [String] -> [String] -> String -> IO (Maybe (Bool, Text))
 denoTimed cfg secs sub flags args stdin = do
   conf <- writeDenoConfig cfg
-  runProcessTimed
+  runCompiler
+    cfg
     [("NO_COLOR", "1"), ("DENO_NO_PROMPT", "1"), ("DENO_NO_UPDATE_CHECK", "1")]
     secs
     (cfgDeno cfg)
-    ([sub, "--config", conf, "--lock=" <> (cfgOutput cfg </> "deno.lock"), "--quiet"] ++ flags ++ args)
+    ([sub, "--config", conf, "--lock=" <> (cfgOutput cfg </> "deno.lock")] ++ ["--quiet" | not (cfgVerbose cfg)] ++ flags ++ args)
     stdin
 
 -- | Permissions for running code: React reads NODE_ENV.

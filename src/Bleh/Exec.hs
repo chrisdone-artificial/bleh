@@ -13,6 +13,7 @@ module Bleh.Exec
   , runProcess
   , runProcessEnv
   , runProcessTimed
+  , runCompiler
   , propertyTimeout
   ) where
 
@@ -28,6 +29,7 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as T
+import System.IO (hFlush, stderr)
 import System.Directory (createDirectoryIfMissing, doesFileExist)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -155,6 +157,30 @@ runProcessTimed extraEnv secs exe args stdin = do
             ExitSuccess -> ""
             ExitFailure n -> "\n(exit code " <> T.pack (show n) <> ")"
       )
+
+-- | Run a compiler (ghc, deno) like 'runProcessTimed'. With 'cfgVerbose',
+-- the command line is echoed to stderr before it runs, and its output
+-- after.
+runCompiler :: Config -> [(String, String)] -> Int -> FilePath -> [String] -> String -> IO (Maybe (Bool, Text))
+runCompiler cfg extraEnv secs exe args stdin = do
+  verbose (T.pack (unwords ("$" : map shellQuote (exe : args))))
+  r <- runProcessTimed extraEnv secs exe args stdin
+  verbose $ case r of
+    Nothing -> "(timed out after " <> T.pack (show secs) <> "s)"
+    Just (_, out) -> out
+  pure r
+  where
+    verbose t
+      | cfgVerbose cfg, not (T.null t) = T.hPutStrLn stderr t >> hFlush stderr
+      | otherwise = pure ()
+
+-- | Quote an argument for a POSIX shell, if it needs it.
+shellQuote :: String -> String
+shellQuote s
+  | not (null s), all safe s = s
+  | otherwise = "'" <> concatMap (\c -> if c == '\'' then "'\\''" else [c]) s <> "'"
+  where
+    safe c = c `elem` ("-_./=:,+@%" :: String) || c `elem` ['a' .. 'z'] || c `elem` ['A' .. 'Z'] || c `elem` ['0' .. '9']
 
 -- | Why a property check that ran out of time failed.
 propertyTimeout :: Config -> Text

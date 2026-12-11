@@ -63,6 +63,9 @@ data Config = Config
   -- ^ Seconds a definition's property checks may run (not counting
   -- building them). Definitions are meant to be small, so their checks
   -- are quick; slower ones are failures.
+  , cfgVerbose :: Bool
+  -- ^ Echo each compiler invocation and its output to stderr, and don't
+  -- quieten the compilers.
   }
   deriving (Show)
 

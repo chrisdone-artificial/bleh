@@ -177,13 +177,17 @@ show any store. The header names the store's directory.
     bleh search PATTERN | show UUID
     bleh hs-type-check [UUID]
     bleh hs-property-check [UUID]
-    bleh hs-compile [UUID]               # main -> output/bin/<uuid>
+    bleh hs-compile [-v] [UUID]          # main -> output/bin/<uuid>
     bleh hs-run UUID [INPUT...]
     bleh ts-type-check [UUID]
     bleh ts-property-check [UUID]
-    bleh ts-compile [UUID]               # web main -> output/web/<uuid>/index.html
+    bleh ts-compile [-v] [UUID]          # web main -> output/web/<uuid>/index.html
     bleh ts-run UUID [INPUT...]
     bleh mcp                             # MCP server on stdio
+
+`-v` (`--verbose`) echoes each ghc or deno command line to stderr, then its
+output. GHC also gets `-ddump-timings` (time and allocation per phase and
+module) instead of `-v0`; deno runs without `--quiet`.
 
 Global options: `--file bleh.defs --db bleh.db --output output --ghc PATH --deno PATH --check-timeout 30`.
 `BLEH_GHC` and `BLEH_DENO` also set them. Uuids can be given as unique prefixes.
