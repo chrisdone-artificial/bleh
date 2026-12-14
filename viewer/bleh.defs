@@ -39,8 +39,8 @@ ts-property-check: (View) => { const html = renderToStaticMarkup(React.createEle
 system-dep: 040dbbbd-2d1a-4669-9939-3fa7da6e81a0
 system-dep: 35a3c366-50d3-4de1-8510-47157321bfa5
 ---
-system-input-hash: a68616d6898b967ce917ce7afbf649b34715f54105386bf410a3d8797ab23c71
-system-output-hash: 81065602d8f7cae866966dd5a34a6010fa9d3004ebe0da122097793dbde3d21e
+system-input-hash: 9e2eb46eee6e361a7ec6647817963626946aad0918b41486a80bcb673720d98c
+system-output-hash:
 system-uuid: 6b91a40d-372c-469e-967c-b23b87192965
 system-lang: typescript
 meta-title: bleh viewer (web)
@@ -72,8 +72,8 @@ meta-title: lookup implementation
 meta-desc: Given the path of a bleh.db and an output hash, find the definition with that output hash and return its uuid and the implementation code stored for its current input hash, or Nothing.
 hs-type: FilePath -> String -> IO (Maybe (String, String))
 ---
-system-input-hash: 77ca3864e6f1fab5ddb89aeed55019d431dacf11ac07e90167d94814b5b2288c
-system-output-hash: cc921e9f0a6d281b428fae355e48a04f15ec7c3a4f677b9ff32bc6193254c3b8
+system-input-hash: 7ab4ca7048a2be81f98440bb87ebbf2ac31524fdb682f761fe5f1299db9eab8e
+system-output-hash:
 system-uuid: 8b7f7395-3059-454f-b170-ed45bcb85a91
 system-lang: haskell
 meta-title: viewer application
@@ -84,8 +84,8 @@ system-dep: 5f952e02-9756-441a-afda-4160a1ea9e26
 system-dep: e3594087-ccef-4b01-a00d-5aa0f4836e51
 system-dep: cc36d9dd-2e5c-491d-89db-5ae7fa089550
 ---
-system-input-hash: 9373660551a51b3dd64baebd77eebbeacd0d6cc1c18a349fc36dd9b3135dff48
-system-output-hash: 2d1136146ebd993cf90239e54ba49e4e452b2db1ea3a7290c8c745bd15a0dd16
+system-input-hash: 1dc0bb69486c070cf159e9917261614c28f0d5d59b67b3e7d2bb10f46057145f
+system-output-hash:
 system-uuid: ccf65beb-6bed-4ca4-98ef-9eb7887d3008
 system-lang: haskell
 meta-title: bleh viewer (server)
@@ -93,8 +93,8 @@ meta-desc: Main of the bleh viewer: serves viewer application with warp. Argumen
 system-main: true
 system-dep: 8b7f7395-3059-454f-b170-ed45bcb85a91
 ---
-system-input-hash: 19a806eb3c67f6fcc58d03c9c3a86027b86095fae56bd4f1c28725194b100314
-system-output-hash: b0c8733cdab9a49c1d5313ac85e51ae806c57e03c210f7539b6df298d18190e1
+system-input-hash: 450a410ff852019d8c95789f6336742c5b13bb075da4884efe14c6a62188de34
+system-output-hash:
 system-uuid: e3594087-ccef-4b01-a00d-5aa0f4836e51
 system-lang: haskell
 system-lang: typescript
@@ -102,8 +102,8 @@ meta-title: preview limit
 meta-desc: Largest implementation, in characters, that the bleh viewer shows when an output hash is clicked. Polyglot: the same expression is the Haskell server's limit (which it enforces) and the TypeScript front end's (which it reports).
 hs-type: Int
 ts-type: number
-hs-property-check: \n -> n > 0 && n `mod` 1024 == 0
-ts-property-check: (n) => Number.isInteger(n) && n > 0 && n % 1024 === 0
+hs-property-check: \n -> n > 0 && n < 1024
+ts-property-check: (n) => Number.isInteger(n) && n > 0 && n < 1024
 ---
 system-input-hash: ed0747bc82d569609c729151eee46c2252b774510f4395bb097c5eb0d9a09907
 system-output-hash: ff325041f4de3c2d6052c54aed1d2cc5eaf9f4ca6caf5b91c13411bcabf6ea72
